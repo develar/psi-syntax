@@ -173,9 +173,6 @@ pub enum Resolved {
     Import,
     /// The name alone: a receiver nothing typed, another language, prose or a namesake's
     Name,
-    /// A tie a later accio names: it proves nothing, as `Name`
-    #[serde(other)]
-    Unknown,
 }
 
 /// How accio counts the column it takes in `--at` and answers in a `references` hit. An accio before 0.21 counts bytes

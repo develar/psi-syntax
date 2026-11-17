@@ -1,7 +1,7 @@
 //! The answers of the index as accio writes them: a `moves` of revision 1, without `reordered`, and one of revision 2,
 //! with the order of each declaration it reordered, and the mark of a move whose declarations were reordered freely.
 
-use crate::index::{MovesAnswer, Order, RenameUse, Resolved};
+use crate::index::{MovesAnswer, Order};
 use crate::reorder::ReorderMark;
 use pretty_assertions::assert_eq;
 
@@ -71,17 +71,4 @@ fn a_move_of_declarations_whose_order_is_free_is_a_mark_and_one_that_holds_an_or
     assert_eq!(mark(&past, "a.kt"), None);
     let elsewhere = answer(&[reordered("far", [30, 32], [40, 42], "free")]);
     assert_eq!(mark(&elsewhere, "a.kt"), None);
-}
-
-/// A use's tie as accio writes it, a later word read as `Unknown`, which proves no more than the name
-#[test]
-fn a_tie_a_later_accio_names_reads_as_unknown() {
-    let used = |resolved: &str| -> RenameUse {
-        serde_json::from_str(&format!(
-            r#"{{"file": "a.kt", "line": 3, "column": 4, "end_column": 7, "kind": "call", "resolved": "{resolved}", "built": true}}"#
-        ))
-        .unwrap()
-    };
-    let ties: Vec<Resolved> = ["typed", "import", "name", "built"].iter().map(|it| used(it).resolved).collect();
-    assert_eq!(ties, [Resolved::Typed, Resolved::Import, Resolved::Name, Resolved::Unknown]);
 }

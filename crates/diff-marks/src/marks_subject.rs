@@ -799,7 +799,7 @@ impl<'a> Subject<'a> {
                         .and_then(|place| if new_side { sites.new.get(&place) } else { sites.old.get(&place) });
                     match (site, &used.text) {
                         (Some(site), _) if *site == declaration => {}
-                        (Some(_), _) if matches!(used.resolved, Resolved::Name | Resolved::Unknown) => incomplete = true,
+                        (Some(_), _) if used.resolved == Resolved::Name => incomplete = true,
                         (Some(site), _) => match self.place_of(*site, !new_side) {
                             Some(twin) if others.places.contains(&twin) => {
                                 if !new_side {
