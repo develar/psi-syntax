@@ -109,10 +109,7 @@ impl<'b, P: AbstractKotlinParsing<'b>> TokenStreamPattern<P> for FirstBefore<P> 
             self.last_occurrence = offset;
             return true;
         }
-        if self.stop_at.matching(parser, top_level) {
-            return true;
-        }
-        false
+        self.stop_at.matching(parser, top_level)
     }
 
     fn result(&self) -> i32 {

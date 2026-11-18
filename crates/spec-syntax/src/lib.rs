@@ -672,8 +672,7 @@ fn intellij_rules(lines: &Lines<'_>, headings: &[Heading], doc: &mut SpecDoc) {
             rules.push(Rule { text, group: group.clone(), span: lines.span(from, to, at) });
         }
     };
-    for i in section.line + 1..section.end {
-        let line = &lines.lines[i];
+    for (i, line) in lines.lines.iter().enumerate().take(section.end).skip(section.line + 1) {
         if line.masked {
             continue;
         }

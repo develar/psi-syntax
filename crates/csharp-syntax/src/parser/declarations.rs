@@ -305,9 +305,10 @@ impl<'l, 't> LanguageParser<'l, 't> {
         add_range(self.base.arena_ref(), &mut final_type_declaration_members, members);
         let close_brace_token = self.base.arena_ref().slot(type_declaration, slots.close_brace_token);
 
-        for member_to_move_index in first_sibling_to_move_inclusive..last_sibling_to_move_exclusive {
-            let mut current_sibling = body.members[member_to_move_index];
-            if member_to_move_index == first_sibling_to_move_inclusive {
+        let siblings_to_move = &body.members[first_sibling_to_move_inclusive..last_sibling_to_move_exclusive];
+        for (offset, &sibling) in siblings_to_move.iter().enumerate() {
+            let mut current_sibling = sibling;
+            if offset == 0 {
                 // Move the existing close brace token to the first member as a skipped token, with a
                 // diagnostic saying that it was unexpected.
                 let skipped =
@@ -1552,13 +1553,8 @@ impl<'l, 't> LanguageParser<'l, 't> {
     pub(crate) fn is_possible_member_name(&mut self) -> bool {
         match self.current_kind() {
             SyntaxKind::IdentifierToken => {
-                if self.current_contextual_kind() == SyntaxKind::GlobalKeyword
-                    && self.peek_kind(1) == SyntaxKind::UsingKeyword
-                {
-                    return false;
-                }
-
-                true
+                !(self.current_contextual_kind() == SyntaxKind::GlobalKeyword
+                    && self.peek_kind(1) == SyntaxKind::UsingKeyword)
             }
             SyntaxKind::ThisKeyword => true,
             _ => false,
@@ -2365,11 +2361,7 @@ impl<'l, 't> LanguageParser<'l, 't> {
                     _ => {}
                 }
 
-                if self.is_extension_container_start() {
-                    return true;
-                }
-
-                false
+                self.is_extension_container_start()
             }
 
             _ => false,
@@ -6242,15 +6234,10 @@ impl std::ops::BitAnd for NameOptions {
 impl<'l, 't> LanguageParser<'l, 't> {
     /// `private bool IsTrueIdentifier()` (LanguageParser.cs:6065).
     pub(crate) fn is_true_identifier(&mut self) -> bool {
-        if self.current_kind() == SyntaxKind::IdentifierToken
+        self.current_kind() == SyntaxKind::IdentifierToken
             && !self.is_current_token_partial_keyword_of_partial_member_or_type()
             && !self.is_current_token_query_keyword_in_query()
             && !self.is_current_token_where_of_constraint_clause()
-        {
-            return true;
-        }
-
-        false
     }
 
     /// `private bool IsTrueIdentifier(SyntaxToken token)` (LanguageParser.cs:6084).
@@ -6307,13 +6294,8 @@ impl<'l, 't> LanguageParser<'l, 't> {
 
     /// `private bool IsCurrentTokenPartialKeywordOfPartialMemberOrType()` (LanguageParser.cs:6143).
     pub(crate) fn is_current_token_partial_keyword_of_partial_member_or_type(&mut self) -> bool {
-        if self.current_contextual_kind() == SyntaxKind::PartialKeyword
+        self.current_contextual_kind() == SyntaxKind::PartialKeyword
             && (self.is_partial_type() || self.is_partial_member())
-        {
-            return true;
-        }
-
-        false
     }
 
     /// `private bool IsCurrentTokenFieldInKeywordContext()` (LanguageParser.cs:6156).
