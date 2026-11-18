@@ -1,0 +1,24 @@
+[package]
+name = "python-syntax"
+description = "Python read by ruff's parser: the parse every consumer of psi-syntax shares (decision 2026-11-08-rust-and-js-parse-entries)"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.90"
+license = "Apache-2.0"
+repository = "https://github.com/JetBrains/accio"
+publish = false
+
+[dependencies]
+psi-builder = { path = "../psi-builder" }
+# ruff's Python parser and its typed AST, exact: the `ruff_*` crates publish a breaking 0.0.x of the whole workspace
+# at once, so the two move together. The same parser pyrefly reads a file by (`jet-pyrefly`), which is why a name
+# accio resolves and a name the LSP resolves come from one grammar.
+ruff_python_parser = "=0.0.22"
+ruff_python_ast = "=0.0.22"
+ruff_text_size = "=0.0.22"
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }

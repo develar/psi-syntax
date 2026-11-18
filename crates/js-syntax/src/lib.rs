@@ -86,20 +86,7 @@ pub fn options() -> ParseOptions {
 /// comment or string must not cost the file its declarations). Names are cut from `src` itself, where such a byte
 /// makes the name no UTF-8 and no name (`Source::text`), as tree-sitter's `text` did.
 pub fn parse_text(src: &[u8]) -> Cow<'_, str> {
-    match std::str::from_utf8(src) {
-        Ok(text) => Cow::Borrowed(text),
-        Err(_) => {
-            let mut bytes = src.to_vec();
-            let mut at = 0;
-            while let Err(e) = std::str::from_utf8(&bytes[at..]) {
-                let bad = at + e.valid_up_to();
-                let len = e.error_len().unwrap_or(bytes.len() - bad);
-                bytes[bad..bad + len].fill(b' ');
-                at = bad + len;
-            }
-            Cow::Owned(String::from_utf8(bytes).expect("every invalid sequence was blanked"))
-        }
-    }
+    psi_builder::document::utf8_text(src)
 }
 
 /// The messages of oxc's syntax errors (`oxc_parser::diagnostics`), whole or as a prefix (`…*`): an unexpected or
