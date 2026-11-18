@@ -12,7 +12,8 @@ pub use ruff_text_size;
 
 use std::borrow::Cow;
 
-use ruff_python_ast::{ModModule, PySourceType};
+use ruff_python_ast::visitor::transformer::{self, Transformer};
+use ruff_python_ast::{Expr, ExprNoneLiteral, ModModule, PySourceType};
 use ruff_python_parser::{Parsed, parse_unchecked_source};
 
 /// `src` as the text ruff reads: itself when it is UTF-8, else a copy whose invalid bytes are spaces, one for one, so
@@ -51,8 +52,65 @@ impl Dialect {
 /// The parse of `text` as `dialect`: a tree always, with the errors beside it, as tree-sitter answered a tree for
 /// every file (`parse_unchecked_source` recovers; `parse_module` would drop the whole tree on the first error, and a
 /// file that does not parse still holds the declarations above the error).
-pub fn parse(text: &str, dialect: Dialect) -> Parsed<ModModule> {
-    parse_unchecked_source(text, dialect.source_type())
+pub fn parse(text: &str, dialect: Dialect) -> Parse {
+    Parse(Some(parse_unchecked_source(text, dialect.source_type())))
+}
+
+/// A parse (`Parsed`, which it derefs to) that frees its tree without recursing down a chain: ruff builds `a0 + a1 + …`
+/// and `x.f().g()…` by a loop, as deep as they are long, and the tree's own drop recursed once a link, which overflowed a
+/// worker's stack on a generated expression of 40 000 terms.
+pub struct Parse(Option<Parsed<ModModule>>);
+
+impl std::ops::Deref for Parse {
+    type Target = Parsed<ModModule>;
+
+    fn deref(&self) -> &Parsed<ModModule> {
+        self.0.as_ref().expect("a parse holds its tree until it is dropped")
+    }
+}
+
+impl Drop for Parse {
+    fn drop(&mut self) {
+        if let Some(parsed) = self.0.take() {
+            let mut module = parsed.into_syntax();
+            for stmt in &mut module.body {
+                Unchain.visit_stmt(stmt);
+            }
+        }
+    }
+}
+
+/// Cuts every left-deep chain of a tree into links of their own, each dropped apart (`Parse`'s drop).
+struct Unchain;
+
+impl Unchain {
+    /// The link below `expr` on its chain, moved out of it: a binary operation's left operand, a member's, a call's or a
+    /// subscript's receiver.
+    fn take_left(expr: &mut Expr) -> Option<Expr> {
+        let left = match expr {
+            Expr::BinOp(binary) => &mut binary.left,
+            Expr::Attribute(attribute) => &mut attribute.value,
+            Expr::Call(call) => &mut call.func,
+            Expr::Subscript(subscript) => &mut subscript.value,
+            _ => return None,
+        };
+        Some(std::mem::replace(left.as_mut(), Expr::NoneLiteral(ExprNoneLiteral::default())))
+    }
+}
+
+impl Transformer for Unchain {
+    fn visit_expr(&self, expr: &mut Expr) {
+        let mut links = Vec::new();
+        let mut next = Self::take_left(expr);
+        while let Some(mut link) = next {
+            next = Self::take_left(&mut link);
+            links.push(link);
+        }
+        transformer::walk_expr(self, expr);
+        for mut link in links {
+            transformer::walk_expr(self, &mut link);
+        }
+    }
 }
 
 /// The syntax errors of a parse, each as its message and its byte offset, in the order the parser found them.
@@ -79,6 +137,16 @@ mod tests {
         assert_eq!(text.len(), src.len(), "a bad byte became one space");
         let parsed = parse(&text, Dialect::Python);
         assert_eq!(parsed.syntax().body.len(), 2);
+    }
+
+    /// A generated chain of 40 000 terms is as deep as it is long; its tree is freed without a frame a link.
+    #[test]
+    fn a_long_chain_is_freed_without_overflowing_the_stack() {
+        let chain: Vec<String> = (0..40_000).map(|i| format!("a{}", i % 7)).collect();
+        let src = format!("x = {}\ny = a{}\n", chain.join(" + "), ".f()".repeat(40_000));
+        let parsed = parse(&src, Dialect::Python);
+        assert!(errors(&parsed).is_empty());
+        drop(parsed);
     }
 
     #[test]
