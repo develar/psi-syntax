@@ -14,6 +14,8 @@ use std::ops::Range;
 
 use starlark_syntax::{FileKind, NodeId, NodeKind as N, Parser, TokenKind as T, Tree};
 
+use crate::sections::{Section, sections};
+
 /// A parsed file.
 #[derive(Default, Debug, PartialEq, Eq)]
 pub struct File {
@@ -27,6 +29,8 @@ pub struct File {
     pub nested: Vec<Call>,
     /// A statement it could not read.
     pub unread: bool,
+    /// The sections a generator writes between marker comments (`sections`), by their start.
+    pub sections: Vec<Section>,
 }
 
 impl File {
@@ -156,7 +160,7 @@ pub(crate) fn read<R>(src: &[u8], f: impl FnOnce(&Tree, Parsed) -> R) -> R {
     let tree = PARSER.with(|parser| parser.borrow_mut().parse(&text, FileKind::Build));
     let lines: Vec<usize> = std::iter::once(0).chain(text.iter().enumerate().filter(|&(_, b)| *b == b'\n').map(|(i, _)| i + 1)).collect();
     let reader = Reader { tree: &tree, lines };
-    let mut parsed = Parsed { file: File::default(), args: Vec::new() };
+    let mut parsed = Parsed { file: File { sections: sections(&text), ..File::default() }, args: Vec::new() };
     for statement in tree.children(tree.root()) {
         reader.statement(statement, &mut parsed);
     }

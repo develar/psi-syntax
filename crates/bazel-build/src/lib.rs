@@ -1,20 +1,22 @@
 //! One Bazel BUILD file read without running Bazel: its statements as values (`statements`), the targets it declares
-//! with the labels each attribute writes (`read`, `declared`), and its text without those labels (`remainder`), from
-//! its bytes alone, over psi-syntax's Starlark tree. Nothing here reads another file, resolves a label to a package
-//! directory or follows a loaded symbol into its `.bzl`: accio's Bazel reader does that over a tree
-//! (`crates/bazel`), and Branch Deck's review compares two revisions of one file with it (decision
-//! 2026-11-17-bazel-build-in-psi-syntax).
+//! with the labels each attribute writes (`read`, `declared`), the sections its generator writes (`sections`), and its
+//! text without those labels (`remainder`), from its bytes alone, over psi-syntax's Starlark tree. Nothing here reads
+//! another file, resolves a label to a package directory or follows a loaded symbol into its `.bzl`: accio's Bazel
+//! reader does that over a tree (`crates/bazel`), and Branch Deck's review compares two revisions of one file with it
+//! (decision 2026-11-17-bazel-build-in-psi-syntax).
 //!
 //! Lines are 1-based: the line a target's call starts on.
 
 pub mod label;
 pub mod remainder;
+pub mod sections;
 pub mod statements;
 pub mod written;
 
 use std::collections::HashSet;
 
 pub use remainder::remainder;
+pub use sections::{Section, section_at, sections};
 pub use statements::{Arg, Call, Expr, File, Load, parse};
 pub use written::{Glob, Written, collect, declares_no_target, glob_of, not_a_dependency};
 
@@ -41,13 +43,17 @@ pub struct Target {
     pub line: u32,
     /// A test rule (`*_test`) or a target only tests may use (`testonly = True`).
     pub test: bool,
-    /// `module_name = "…"`: the JPS module the target is built from (IntelliJ's generated BUILD files).
+    /// The JPS module the target is built from (IntelliJ's generated BUILD files): its `module_name = "…"`, else the
+    /// module of the generator's section that holds its call (`Section::module`: ``### auto-generated section `build
+    /// <module>` start``), which the generator writes for a test library that has no `module_name`.
     pub module_name: Option<String>,
     /// The first label it computes (`Label(x)`, a joined or formatted label), which no literal names: its labels
     /// may be more.
     pub unknown: Option<String>,
     /// The labels its attributes write, by attribute in the order of its arguments, each (attribute, label) once.
     pub labels: Vec<Dep>,
+    /// The keys of its `env` dict (`env_keys`), sorted, each once; empty without one.
+    pub env_keys: Vec<String>,
 }
 
 /// A label one attribute of a target writes.
@@ -81,9 +87,10 @@ pub fn declared(file: &File) -> BuildFile {
             kind: c.func.clone(),
             line: c.line,
             test: c.func.ends_with("_test") || testonly,
-            module_name: c.kw_str("module_name").map(str::to_owned),
+            module_name: c.kw_str("module_name").or_else(|| section_at(&file.sections, c.line)?.module()).map(str::to_owned),
             unknown: None,
             labels: Vec::new(),
+            env_keys: c.kw("env").map(|env| env_keys(env, file)).unwrap_or_default(),
         };
         for a in &c.args {
             let Some(attr) = a.name.as_deref().filter(|n| !not_a_dependency(n) && !n.starts_with('*')) else {
@@ -102,6 +109,32 @@ pub fn declared(file: &File) -> BuildFile {
         targets.push(t);
     }
     BuildFile { partial: file.partial(), loads: file.loads.clone(), targets }
+}
+
+/// The literal string keys of the dict `env` (`env = {"A": "1"}`), a variable of the file read in its place and both
+/// sides of a dict union (`|`), sorted and each once. A key the file computes, and a dict a loaded name holds, are
+/// not seen.
+pub fn env_keys(env: &Expr, file: &File) -> Vec<String> {
+    fn walk<'a>(e: &'a Expr, file: &'a File, seen: &mut HashSet<&'a str>, out: &mut Vec<String>) {
+        match e {
+            Expr::Dict(entries) => out.extend(entries.iter().filter_map(|(k, _)| if let Expr::Str(k) = k { Some(k.clone()) } else { None })),
+            Expr::Name(n) if seen.insert(n.as_str()) => {
+                if let Some(v) = file.assigns.get(n) {
+                    walk(v, file, seen, out);
+                }
+            }
+            Expr::Bin("|", a, b) => {
+                walk(a, file, seen, out);
+                walk(b, file, seen, out);
+            }
+            _ => {}
+        }
+    }
+    let mut out = Vec::new();
+    walk(env, file, &mut HashSet::new(), &mut out);
+    out.sort_unstable();
+    out.dedup();
+    out
 }
 
 #[cfg(test)]

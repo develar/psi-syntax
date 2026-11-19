@@ -195,3 +195,56 @@ fn the_remainder_is_the_tokens_each_on_a_line() {
     );
     assert_eq!(remainder(b""), b"");
 }
+
+/// IntelliJ's generator writes a test library without `module_name` between the markers of its module's section: the
+/// section names its module. The attribute wins over the section; a rule outside every section, and one in a section
+/// of no module (`iml`), has none.
+#[test]
+fn a_rule_in_a_generated_section_belongs_to_its_module() {
+    let f = read(
+        br#"jps_test(name = "hand_test", runtime_deps = [":m_test_lib"])
+### skip generation section `test m.tests`
+
+### auto-generated section `build m` start
+jvm_library(name = "m", module_name = "m")
+### auto-generated section `build m` end
+
+### auto-generated section `build m.tests` start
+jvm_library(
+    name = "m_test_lib",
+    testonly = True,
+    associates = [":m"],
+)
+
+jvm_library(name = "named", module_name = "other")
+### auto-generated section `build m.tests` end
+
+### auto-generated section `test m.tests` start
+jps_test(name = "m_test", runtime_deps = [":m_test_lib"])
+### auto-generated section `test m.tests` end
+
+### auto-generated section `iml m` start
+filegroup(name = "iml")
+### auto-generated section `iml m` end
+"#,
+    );
+    let modules: Vec<(&str, Option<&str>)> = f.targets.iter().map(|t| (t.name.as_deref().unwrap(), t.module_name.as_deref())).collect();
+    assert_eq!(modules, [("hand_test", None), ("m", Some("m")), ("m_test_lib", Some("m.tests")), ("named", Some("other")), ("m_test", Some("m.tests")), ("iml", None)]);
+}
+
+/// A start without its end, an end without its start and a section inside another make no section.
+#[test]
+fn sections_pair_their_markers() {
+    let text = "### auto-generated section `build a` start\nx\n### auto-generated section `build b` end\n### auto-generated section `build a` end\r\n### auto-generated section `build c` start\n### auto-generated section `build d` start\n### auto-generated section `build d` end\n### auto-generated section `build c` end\n### auto-generated section `maven libs` start\n### auto-generated section `maven libs` end\n### auto-generated section `build e` start\n";
+    let found = sections(text.as_bytes());
+    let got: Vec<(&str, &str, u32, u32)> = found.iter().map(|s| (s.kind.as_str(), s.name.as_str(), s.start, s.end)).collect();
+    assert_eq!(got, [("build", "a", 1, 4), ("maven", "libs", 9, 10)]);
+}
+
+/// The keys of `env`: a dict literal, a variable of the file and a union, sorted and each once; none without `env`.
+#[test]
+fn env_keys_are_the_literal_keys_of_the_env_dict() {
+    let f = read(b"E = {\"B\": \"2\"}\na_test(name = \"a\", env = {\"JB_TEST_JUNIT5_FILTERS\": \"x\", \"A\": \"1\"} | E | {\"A\": \"3\"})\nb_test(name = \"b\")\nc_test(name = \"c\", env = LOADED)\n");
+    let keys: Vec<Vec<&str>> = f.targets.iter().map(|t| t.env_keys.iter().map(String::as_str).collect()).collect();
+    assert_eq!(keys, [vec!["A", "B", "JB_TEST_JUNIT5_FILTERS"], vec![], vec![]]);
+}
