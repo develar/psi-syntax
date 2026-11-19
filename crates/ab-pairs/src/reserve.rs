@@ -117,7 +117,8 @@ pub struct Quiet {
 impl Quiet {
     /// A laptop with an IDE and agents idles at a third of its cores, and an IDE build doubles rebuild times (29 s
     /// against 16): the 1-minute load under three quarters of the cores. One process at 100 % of one core passes
-    /// that and still moves a full rebuild by 10 % (PITFALLS, 2026-10-21): no process above half a core either.
+    /// that and still moves a full rebuild by 10 % (accio's docs/pitfalls/one-process-at-100-of-single.md): no process
+    /// above half a core either.
     pub fn is_quiet(&self) -> bool {
         self.load <= self.cores as f64 * 0.75 && self.busy.is_empty()
     }
