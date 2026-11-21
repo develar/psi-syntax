@@ -844,6 +844,36 @@ mod counters {
     }
 }
 
+/// The memory of a live process, in bytes. The physical footprint is what macOS charges the process: its private and
+/// dirty pages, compressed or not, without the clean pages of a file it maps (Activity Monitor's "Memory"). The
+/// resident size counts those mapped file pages too, so an mmapped index makes it large.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Memory {
+    pub footprint: u64,
+    pub peak_footprint: u64,
+    pub resident: u64,
+}
+
+/// The memory of `pid` now and the peak of its footprint (`proc_pid_rusage`, macOS); `None` elsewhere or on an error.
+#[cfg(target_os = "macos")]
+pub fn memory(pid: u32) -> Option<Memory> {
+    // SAFETY: a zeroed rusage_info_v4 is valid; proc_pid_rusage writes one of its flavor into it.
+    let mut ri: libc::rusage_info_v4 = unsafe { std::mem::zeroed() };
+    let r = unsafe {
+        libc::proc_pid_rusage(pid as libc::pid_t, libc::RUSAGE_INFO_V4, (&mut ri as *mut libc::rusage_info_v4).cast())
+    };
+    (r == 0).then_some(Memory {
+        footprint: ri.ri_phys_footprint,
+        peak_footprint: ri.ri_lifetime_max_phys_footprint,
+        resident: ri.ri_resident_size,
+    })
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn memory(_: u32) -> Option<Memory> {
+    None
+}
+
 /// The 1-minute load average (`None` where the OS has none).
 pub fn load_average() -> Option<f64> {
     #[cfg(unix)]
