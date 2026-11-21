@@ -88,9 +88,10 @@ pub fn kind_of(path: &str) -> Option<SpecFile> {
 /// Is `path` under the archive of OpenSpec's changes (`openspec/changes/archive/`): a change `openspec archive` moved
 /// there once its deltas were merged into the main specs, history that no answer about the current specs needs.
 pub fn is_archived(path: &str) -> bool {
-    // No allocation: a reader asks it of every path of a tree.
+    // No allocation: a reader asks it of every path of a tree. `contains` first: `match_indices` sets up a searcher
+    // per call, and that setup was half the CPU of a `files` query under the default `!@archive` scope.
     const ARCHIVE: &str = "openspec/changes/archive/";
-    path.match_indices(ARCHIVE).any(|(at, _)| at == 0 || path.as_bytes()[at - 1] == b'/')
+    path.contains(ARCHIVE) && path.match_indices(ARCHIVE).any(|(at, _)| at == 0 || path.as_bytes()[at - 1] == b'/')
 }
 
 /// A byte range of the source with its lines (1-based, `end_line` the last line holding text of it) and the byte its
