@@ -282,13 +282,25 @@ fn the_import_lines_are_the_import_and_package_statements() {
     );
 }
 
-/// Each reach holds the one before it, from a private member to the public; a reach is never wider than itself
+/// Each reach holds the one before it, from a private member to the public; a reach is never wider than itself. Of
+/// the Rust restricted ones, `Up` widens with its count and `Depth` narrows with it, and a `Depth` against an `Up` or a
+/// private reach is wider in neither direction it isn't certainly
 #[test]
 fn a_reach_is_wider_than_every_one_before_it() {
-    let order = [Reach::Container, Reach::File, Reach::Parent, Reach::Module, Reach::Public];
-    for (narrow, low) in order.iter().enumerate() {
-        for (wide, high) in order.iter().enumerate() {
-            assert_eq!(high.wider_than(*low), wide > narrow, "{high:?} against {low:?}");
+    for order in [
+        [Reach::Container, Reach::File, Reach::Up(1), Reach::Module, Reach::Public],
+        [Reach::Container, Reach::File, Reach::Up(2), Reach::Module, Reach::Public],
+    ] {
+        for (narrow, low) in order.iter().enumerate() {
+            for (wide, high) in order.iter().enumerate() {
+                assert_eq!(high.wider_than(*low), wide > narrow, "{high:?} against {low:?}");
+            }
         }
+    }
+    assert!(Reach::Up(2).wider_than(Reach::Up(1)) && !Reach::Up(1).wider_than(Reach::Up(2)));
+    assert!(Reach::Depth(1).wider_than(Reach::Depth(2)) && !Reach::Depth(2).wider_than(Reach::Depth(1)));
+    assert!(Reach::Module.wider_than(Reach::Depth(1)) && !Reach::Depth(1).wider_than(Reach::Container));
+    for (a, b) in [(Reach::Depth(1), Reach::Up(1)), (Reach::Depth(1), Reach::File)] {
+        assert!(!a.wider_than(b) && !b.wider_than(a), "{a:?} against {b:?}");
     }
 }

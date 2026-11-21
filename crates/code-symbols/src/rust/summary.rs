@@ -5,8 +5,8 @@
 //!
 //! - **`use` binds**: every name a `use` brings in (`pub use` and `pub(crate) use` included) is a `Binding`
 //!   declaration of the file besides its `Import`, `{self}` the module before it, never `_`, `self`, `crate` or
-//!   `super`; a `pub use`, `pub(crate) use` or `pub(super) use` passes the names on (`Import::exported`) and is no import
-//!   statement (`FileSummary::import_lines`). A `use` in a function only binds its names there.
+//!   `super`; a `pub use`, `pub(crate) use`, `pub(super) use` or `pub(in path) use` passes the names on
+//!   (`Import::exported`) and is no import statement (`FileSummary::import_lines`). A `use` in a function only binds its names there.
 //! - **`impl` blocks declare nothing themselves**: their members carry the last name of the impl's type as `receiver`
 //!   (none for a primitive, a reference or a tuple), and `summary_builder::finish` gives them to the declaration of
 //!   that type when this file has it.
@@ -40,6 +40,7 @@ use crate::summary_builder::{Bindings, SummaryBuilder, blank_declaration, end_li
 use rust_syntax::ra_ap_syntax::{
     AstNode, NodeOrToken, SyntaxElement, SyntaxError, SyntaxKind as K, SyntaxNode, SyntaxToken, WalkEvent, ast,
 };
+use rust_syntax::visibility::Visibility;
 use std::collections::HashSet;
 
 /// Attributes of the language and its tools; any other is a procedural macro (or a derive helper) to reference
@@ -694,23 +695,14 @@ impl<'t> Walk<'t> {
     }
 
     fn reach(&self, node: &SyntaxNode) -> Reach {
-        match node.children().find(|it| it.kind() == K::VISIBILITY) {
-            Some(visibility) => self.visibility_reach(self.slice(visibility.text_range())),
-            None => self.private_reach(),
-        }
+        let visibility = node.children().find(|it| it.kind() == K::VISIBILITY);
+        self.visibility_reach(visibility.map_or("", |it| self.slice(it.text_range())))
     }
 
-    /// The reach of `pub`, `pub(crate)`, `pub(super)`, `pub(self)` and `pub(in …)`, or of the `(…)` after a `pub` token
+    /// The reach of a `pub`, `pub(crate)`, `pub(super)`, `pub(self)` or `pub(in …)` written as `text` (none: private),
+    /// by psi-syntax's one rule of Rust's visibility
     fn visibility_reach(&self, text: &str) -> Reach {
-        if text == "pub" {
-            Reach::Public
-        } else if text.contains("super") {
-            Reach::Parent
-        } else if text.contains("self") {
-            self.private_reach()
-        } else {
-            Reach::Module
-        }
+        Reach::of_rust(Visibility::of_text(text), self.private_reach())
     }
 
     fn private_reach(&self) -> Reach {
@@ -1087,7 +1079,7 @@ impl<'t> Walk<'t> {
         let reach = match children.get(index).filter(|it| delimited_by(it, K::L_PAREN)) {
             Some(visibility) => {
                 index += 1;
-                self.visibility_reach(self.slice(visibility.text_range()))
+                self.visibility_reach(&format!("pub{}", self.slice(visibility.text_range())))
             }
             None => Reach::Public,
         };
@@ -1296,9 +1288,9 @@ impl Tokens<'_> {
     }
 }
 
-/// `pub use` passes names on, and so do `pub(crate) use` and `pub(super) use`
+/// `pub use` passes names on, and so do `pub(crate) use`, `pub(super) use` and `pub(in path) use`
 const fn is_exported(reach: Reach) -> bool {
-    matches!(reach, Reach::Public | Reach::Module | Reach::Parent)
+    matches!(reach, Reach::Public | Reach::Module | Reach::Up(_) | Reach::Depth(_))
 }
 
 const fn is_trivia(kind: K) -> bool {

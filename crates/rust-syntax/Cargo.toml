@@ -33,8 +33,11 @@ ra_ap_span = { version = "=0.0.363", optional = true }
 ra_ap_tt = { version = "=0.0.363", optional = true }
 ra_ap_intern = { version = "=0.0.363", optional = true }
 salsa = { version = "0.28.5", default-features = false, optional = true }
+# `visibility::Visibility` in a record or a summary (`serde`): accio's `use` records, the summaries of code-symbols
+serde = { version = "1.0.228", features = ["derive"], optional = true }
 
 [features]
+serde = ["dep:serde"]
 macros = ["dep:ra_ap_mbe", "dep:ra_ap_syntax-bridge", "dep:ra_ap_span", "dep:ra_ap_tt", "dep:ra_ap_intern", "dep:salsa"]
 
 [lints.rust]

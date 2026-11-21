@@ -5,8 +5,8 @@
 //! declares is `ra_ap_syntax::ast`'s answer and no consumer keeps a list of node kinds. This crate holds what is not
 //! the grammar's: the text the parser reads (`utf8_text`), the edition (`EDITION`), the tree built where it is dropped
 //! (`parse`, `parse_with_errors`), the stack the parser's recursion takes (`guarded`, `nesting`), where an item's own
-//! text starts (`start_after_attributes`), and, behind the feature `macros`, a `macro_rules!` expanded as
-//! rust-analyzer expands it (`macros`).
+//! text starts (`start_after_attributes`), who sees an item from outside its module (`visibility`), and, behind the
+//! feature `macros`, a `macro_rules!` expanded as rust-analyzer expands it (`macros`).
 //!
 //! `ra_ap_syntax` and `rowan` are re-exported, so a consumer names the tree's types through this crate and builds with
 //! its pins.
@@ -14,6 +14,7 @@
 #[cfg(feature = "macros")]
 pub mod macros;
 pub mod nesting;
+pub mod visibility;
 
 pub use ra_ap_syntax;
 pub use rowan;

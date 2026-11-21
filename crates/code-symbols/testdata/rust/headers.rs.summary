@@ -9,7 +9,7 @@ Function closure in - Module TopLevel 21-24 @21 `fn closure ( apply : impl Fn ( 
 Function literal in - Public TopLevel 26-30 @27 `const fn literal ( byte : u8 , default : char ) -> u8`
 Type Holder in - Public TopLevel 32-35 @32
 Value value in Holder Public Instance 33-33 @33 `value : & 'a T`
-Value raw in Holder Parent Instance 34-34 @34 `raw : r#"raw"#`
+Value raw in Holder Up(1) Instance 34-34 @34 `raw : r#"raw"#`
 Function get in Holder Public Instance 38-40 @38 receiver Holder `fn get ( & self ) -> & 'a T`
 Function map in Holder Public Instance 42-47 @42 receiver Holder `fn map < U , F > ( self , transform : F ) -> U where F : FnOnce ( & 'a T ) -> U`
 Type Visit in - Public TopLevel 50-55 @50

@@ -195,8 +195,12 @@ pub enum Reach {
     Public,
     /// Kotlin `internal`, Rust `pub(crate)`, Java package-private
     Module,
-    /// Rust `pub(super)`
-    Parent,
+    /// Rust `pub(super)` and `pub(in super::super)`: the module this many levels above its own (at least one) and the
+    /// modules inside it (`rust_syntax::visibility::Visibility::Up`)
+    Up(u8),
+    /// Rust `pub(in crate::a::b)`: the ancestor this many modules below its crate root (at least one) and the modules
+    /// inside it (`rust_syntax::visibility::Visibility::Depth`)
+    Depth(u8),
     /// Private at the top level of the file (Kotlin, TypeScript) or of a Rust module file
     File,
     /// A private member, visible in its container
@@ -204,11 +208,18 @@ pub enum Reach {
 }
 
 impl Reach {
-    /// Whether more code may name a declaration of this reach than one of `other`, each reach holding the one before it:
-    /// `Container` (a private member), `File` (private at the top level of a file or of a Rust module file), `Parent`
-    /// (Rust `pub(super)`), `Module` (Kotlin `internal`, Rust `pub(crate)`, Java's package), `Public`
+    /// Whether more code certainly may name a declaration of this reach than one of `other`: `Container` (a private
+    /// member), `File` (private at the top level of a file or of a Rust module file), a Rust restricted one, `Module`
+    /// (Kotlin `internal`, Rust `pub(crate)`, Java's package), `Public`, each holding the one before it. Of the Rust
+    /// restricted ones, `Up` widens with its count and `Depth` narrows with it; a `Depth` against an `Up` or a private
+    /// reach needs the depth of the declaring module, which a reach doesn't hold, so neither is wider
     pub const fn wider_than(self, other: Self) -> bool {
-        self.rank() > other.rank()
+        match (self, other) {
+            (Self::Up(a), Self::Up(b)) => a > b,
+            (Self::Depth(a), Self::Depth(b)) => a < b,
+            (Self::Depth(_), Self::Up(_) | Self::File | Self::Container) | (Self::Up(_), Self::Depth(_)) => false,
+            _ => self.rank() > other.rank(),
+        }
     }
 
     /// The place of the reach in the order of `wider_than`, from the narrowest
@@ -216,9 +227,37 @@ impl Reach {
         match self {
             Self::Container => 0,
             Self::File => 1,
-            Self::Parent => 2,
+            Self::Up(_) | Self::Depth(_) => 2,
             Self::Module => 3,
             Self::Public => 4,
+        }
+    }
+
+    /// The reach of a Rust declaration of `visibility`: a private one is `private` (`File` at the top level of a module
+    /// file, `Container` in an inline module)
+    #[cfg(feature = "rust")]
+    pub const fn of_rust(visibility: rust_syntax::visibility::Visibility, private: Self) -> Self {
+        use rust_syntax::visibility::Visibility;
+        match visibility {
+            Visibility::Public => Self::Public,
+            Visibility::Crate => Self::Module,
+            Visibility::Private => private,
+            Visibility::Up(n) => Self::Up(n),
+            Visibility::Depth(n) => Self::Depth(n),
+        }
+    }
+
+    /// The Rust visibility of a declaration of this reach, which says what modules see it
+    /// (`rust_syntax::visibility::Visibility::reaches_path`): `File` and `Container` are both private
+    #[cfg(feature = "rust")]
+    pub const fn rust_visibility(self) -> rust_syntax::visibility::Visibility {
+        use rust_syntax::visibility::Visibility;
+        match self {
+            Self::Public => Visibility::Public,
+            Self::Module => Visibility::Crate,
+            Self::Up(n) => Visibility::Up(n),
+            Self::Depth(n) => Visibility::Depth(n),
+            Self::File | Self::Container => Visibility::Private,
         }
     }
 }

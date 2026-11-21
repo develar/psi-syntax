@@ -107,3 +107,14 @@ fn local_macros() {
     pub enum LocalOnly { A }
   }
 }
+
+pub mod outer {
+  pub mod inner {
+    pub(in super::super) fn grand_only() {}
+    pub(in crate::outer) fn outer_only() {}
+  }
+}
+
+lazy_static! {
+  pub(in crate::outer) static ref RESTRICTED: u32 = 1;
+}

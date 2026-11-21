@@ -86,7 +86,10 @@ fn declarations() {
     assert_eq!(declarations_of(&summary, "Unit"), ["TypeAlias Unit in Shape", "TypeAlias Unit in Circle"]);
     assert_eq!(declaration(&summary, "MAX").kind, DeclKind::Constant);
     assert_eq!(declaration(&summary, "COUNTER").kind, DeclKind::Value);
-    assert_eq!(declaration(&summary, "parent_only").reach, Reach::Parent);
+    assert_eq!(declaration(&summary, "parent_only").reach, Reach::Up(1));
+    assert_eq!(declaration(&summary, "grand_only").reach, Reach::Up(2), "`pub(in super::super)` counts both levels");
+    assert_eq!(declaration(&summary, "outer_only").reach, Reach::Depth(1), "`pub(in crate::a)` counts from the root");
+    assert_eq!(declaration(&summary, "RESTRICTED").reach, Reach::Depth(1), "a macro's `pub(…)` reads by the same rule");
     assert_eq!(declaration(&summary, "private_helper").reach, Reach::File);
     assert_eq!(declaration(&summary, "square").kind, DeclKind::Macro);
     assert_eq!(declaration(&summary, "geometry").kind, DeclKind::Module);
