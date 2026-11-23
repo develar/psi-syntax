@@ -1117,6 +1117,7 @@ impl<'t> Walk<'t> {
                 arguments: Vec::new(),
                 spread: false,
                 enclosed: self.core.classes.enclosed(),
+                method: false,
             })),
         };
         let mark = Mark::Role { role: Role::Call, shape, attribute: false };
@@ -1144,6 +1145,7 @@ impl<'t> Walk<'t> {
             arguments,
             spread: false,
             enclosed: self.core.classes.enclosed(),
+            method: false,
         }))
     }
 

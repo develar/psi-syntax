@@ -1560,7 +1560,7 @@ impl<'t> Walk<'t> {
         let lambdas = psi::get_lambda_arguments(tree, id).count();
         arguments.extend(std::iter::repeat_n((None, Argument::Lambda), lambdas));
         let enclosed = self.enclosed();
-        self.out.intern_shape(Shape::Call { arguments, spread, enclosed })
+        self.out.intern_shape(Shape::Call { arguments, spread, enclosed, method: false })
     }
 
     /// What a value argument is: a string literal or template, an integer without a suffix (`-1` too), `true` or `false`,

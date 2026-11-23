@@ -538,10 +538,10 @@ fn a_call_has_its_argument_shape() {
     let flag = summary.name_id("flag");
     assert_eq!(
         shape("c"),
-        Some(&Shape::Call { arguments: vec![(flag, Argument::Text)], spread: false, enclosed: false }),
+        Some(&Shape::Call { arguments: vec![(flag, Argument::Text)], spread: false, enclosed: false, method: false }),
         "a template is text"
     );
-    assert_eq!(shape("b"), Some(&Shape::Call { arguments: Vec::new(), spread: false, enclosed: false }));
+    assert_eq!(shape("b"), Some(&Shape::Call { arguments: Vec::new(), spread: false, enclosed: false, method: false }));
     assert_eq!(refs(&summary, "to"), ["1 ?.to()"]);
     assert_eq!(shape("to"), None);
 }

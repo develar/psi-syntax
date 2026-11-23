@@ -157,7 +157,7 @@ fn render_with(summary: &FileSummary, full: bool) -> String {
 /// `name`, `a.b.name`, `?.name` (a member of an expression), `<Manager>.name` (of a receiver of that type, `this.` or a
 /// property before it as in its qualifier), with `()` for a call (its arguments when it has their
 /// shape: `paneOf(Text,flag=Boolean,_,Lambda)*{}`, `_` for an expression, `*` after them for a spread, `{}` for an
-/// enclosed call), `:` for a type, `!` for a macro, `^` for an import and `~` for an override
+/// enclosed call, `self` first for a Rust method call: `?.connect(self,_,Text)`), `:` for a type, `!` for a macro, `^` for an import and `~` for an override
 /// (`~Base.name(Int,List/Window?)`, the receiver of an extension in `[]`)
 pub(crate) fn reference_text(summary: &FileSummary, reference: &Reference) -> String {
     let path = |segments: &[u32]| segments.iter().map(|it| summary.name(*it)).collect::<Vec<_>>().join(".");
@@ -188,15 +188,16 @@ fn shape_text(summary: &FileSummary, shape: Option<u32>) -> String {
             let parameters = parameters.iter().map(|it| type_text(summary, it.as_ref())).collect::<Vec<_>>().join(",");
             if *function { format!("{receiver}({parameters})") } else { receiver }
         }
-        Some(Shape::Call { arguments, spread, enclosed }) => {
-            let arguments = arguments
-                .iter()
-                .map(|(name, argument)| {
+        Some(Shape::Call { arguments, spread, enclosed, method }) => {
+            let receiver = method.then(|| "self".to_string());
+            let arguments = receiver
+                .into_iter()
+                .chain(arguments.iter().map(|(name, argument)| {
                     let name = name.map_or_else(String::new, |it| format!("{}=", summary.name(it)));
                     let argument =
                         if *argument == Argument::Expression { "_".to_string() } else { format!("{argument:?}") };
                     format!("{name}{argument}")
-                })
+                }))
                 .collect::<Vec<_>>()
                 .join(",");
             format!("({arguments}){}{}", if *spread { "*" } else { "" }, if *enclosed { "{}" } else { "" })

@@ -16,35 +16,35 @@ Value float in Bits File Instance 23-23 @23 `float : f32`
 Type Shape in - Public TopLevel 26-33 @26
 TypeAlias Unit in Shape Public Static 27-27 @27
 Constant SIDES in Shape Public Static 28-28 @28 `const SIDES : u32`
-Function area in Shape Public Instance 29-29 @29 `fn area ( & self ) -> f64`
-Function name in Shape Public Static 30-32 @30 `fn name ( ) -> & 'static str`
+Function area in Shape Public Instance 29-29 @29 () `fn area ( & self ) -> f64`
+Function name in Shape Public Static 30-32 @30 () `fn name ( ) -> & 'static str`
 TypeAlias Shapes in - Public TopLevel 35-35 @35
 Constant MAX in - Public TopLevel 36-36 @36 `const MAX : usize`
 Value COUNTER in - File TopLevel 37-37 @37 `static mut COUNTER : u32`
-Function parent_only in - Up(1) TopLevel 39-39 @39 `fn parent_only ( )`
-Function private_helper in - File TopLevel 40-40 @40 `fn private_helper ( )`
+Function parent_only in - Up(1) TopLevel 39-39 @39 () `fn parent_only ( )`
+Function private_helper in - File TopLevel 40-40 @40 () `fn private_helper ( )`
 Macro square in - File TopLevel 42-46 @42
 Module geometry in - File TopLevel 48-53 @48
-Function distance in geometry Public TopLevel 49-51 @49 `fn distance ( ) -> f64`
-Function hidden in geometry Container TopLevel 52-52 @52 `fn hidden ( )`
-Function new in Circle Public Static 56-58 @56 receiver Circle `fn new ( radius : f64 ) -> Self`
-Function grow in Circle File Instance 60-62 @60 receiver Circle `fn grow ( & mut self )`
+Function distance in geometry Public TopLevel 49-51 @49 () `fn distance ( ) -> f64`
+Function hidden in geometry Container TopLevel 52-52 @52 () `fn hidden ( )`
+Function new in Circle Public Static 56-58 @56 receiver Circle (radius: _) `fn new ( radius : f64 ) -> Self`
+Function grow in Circle File Instance 60-62 @60 receiver Circle () `fn grow ( & mut self )`
 Constant UNIT in Circle File Static 64-64 @64 receiver Circle `const UNIT : f64`
 TypeAlias Unit in Circle Public Static 68-68 @68 receiver Circle
 Constant SIDES in Circle Public Static 69-69 @69 receiver Circle `const SIDES : u32`
-Function area in Circle Public Instance 71-73 @71 receiver Circle `fn area ( & self ) -> f64`
-Function fmt in Kind Public Instance 77-79 @77 receiver Kind `fn fmt ( & self , f : & mut fmt :: Formatter < '_ > ) -> fmt :: Result`
+Function area in Circle Public Instance 71-73 @71 receiver Circle () `fn area ( & self ) -> f64`
+Function fmt in Kind Public Instance 77-79 @77 receiver Kind (f: _) `fn fmt ( & self , f : & mut fmt :: Formatter < '_ > ) -> fmt :: Result`
 Type StillEncoding in - Public TopLevel 83-89 @84
 EnumEntry Lossless in StillEncoding Public Static 85-85 @85
 EnumEntry Lossy in StillEncoding Public Static 86-88 @88
 Type Stills in - Module TopLevel 91-93 @91
 Function helper in - Public TopLevel 95-97 @95 `const fn helper ( x : u8 ) -> u8`
 Value CACHE in - Public TopLevel 101-101 @101 `static ref CACHE : Map < u32 , String >`
-Function local_macros in - File TopLevel 105-109 @105 `fn local_macros ( )`
+Function local_macros in - File TopLevel 105-109 @105 () `fn local_macros ( )`
 Module outer in - Public TopLevel 111-116 @111
 Module inner in outer Public TopLevel 112-115 @112
-Function grand_only in inner Up(2) TopLevel 113-113 @113 `fn grand_only ( )`
-Function outer_only in inner Depth(1) TopLevel 114-114 @114 `fn outer_only ( )`
+Function grand_only in inner Up(2) TopLevel 113-113 @113 () `fn grand_only ( )`
+Function outer_only in inner Depth(1) TopLevel 114-114 @114 () `fn outer_only ( )`
 Value RESTRICTED in - Depth(1) TopLevel 119-119 @119 `static ref RESTRICTED : u32`
 @3 ^std.fmt
 @6 :Clone :Debug

@@ -6,7 +6,7 @@ use crate::test_support::{check_golden, declaration, summarize, summary_of};
 
 /// The value for the rules and the languages of this build at `PINNED_REVISION`. A change of `RULES_VERSION` or of the
 /// languages changes it: replace it with the value the failure prints.
-const EXTRACTOR_VERSION: u32 = 3_367_846_191;
+const EXTRACTOR_VERSION: u32 = 1_948_297_332;
 /// A revision of psi-syntax the value above is of: the one Branch Deck linked the parsers by when it was pinned. Any
 /// would do, since the caller names its own (`file_diffs::PSI_SYNTAX_REVISION`), and another one gives another value
 const PINNED_REVISION: &str = "94e5d0ad8472cbbdfb3f3a8a0a25564cebe5bbb9";

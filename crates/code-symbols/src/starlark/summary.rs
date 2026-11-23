@@ -215,7 +215,7 @@ impl<'t> Walk<'t> {
                 _ => {}
             }
         }
-        Some(self.out.intern_shape(Shape::Call { arguments, spread, enclosed: false }))
+        Some(self.out.intern_shape(Shape::Call { arguments, spread, enclosed: false, method: false }))
     }
 
     /// What an argument is, as far as its syntax tells

@@ -996,7 +996,7 @@ impl<'t> Walk<'t> {
         let list = list?;
         let arguments = self.tree.composite_children(list).map(|it| (None, self.argument(it))).collect();
         let enclosed = self.enclosed();
-        Some(self.core.out.intern_shape(Shape::Call { arguments, spread: false, enclosed }))
+        Some(self.core.out.intern_shape(Shape::Call { arguments, spread: false, enclosed, method: false }))
     }
 
     /// What an argument is: a string literal or text block, an integer without the `L` suffix (`-1` too), `true` or

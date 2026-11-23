@@ -89,7 +89,8 @@ pub struct Declaration {
     pub receiver: Option<u32>,
     pub reach: Reach,
     pub member: MemberKind,
-    /// The parameters of a Kotlin or Java function; `None` for other declarations and languages
+    /// The parameters of a Kotlin, Java or Rust function; of a Rust method without its `self`, which `member`
+    /// (`Instance`) says it has; `None` for other declarations and languages, and for a Rust function a macro declares
     pub signature: Option<Signature>,
     /// A Kotlin `override` member, a Java method annotated `@Override`
     pub overrides: bool,
@@ -151,8 +152,8 @@ pub struct Declaration {
     /// The header of a function, a property, a field or a constant: its tokens before the body or the initializer, one
     /// space apart, without comments, annotations, the modifiers that `reach`, `overridable` and `overrides` say or that
     /// no use depends on (Kotlin `inline`, `lateinit`; Java `final`, `synchronized`), and the parameters that `signature`
-    /// holds: `suspend fun cleanup` of `suspend fun cleanup() {`, `fun <T> String . trim2 : T ?` of
-    /// `fun <T> String.trim2(): T? =`. A change of it alone (`suspend`, the return type, the receiver, the type
+    /// holds (a Rust header keeps them): `suspend fun cleanup` of `suspend fun cleanup() {`,
+    /// `fun <T> String . trim2 : T ?` of `fun <T> String.trim2(): T? =`. A change of it alone (`suspend`, the return type, the receiver, the type
     /// parameters, Java's `static` or `throws`) is one no summary judges a use by; a change of the body keeps it. `None`
     /// for other declarations
     pub header: Option<String>,
@@ -309,7 +310,8 @@ pub enum Role {
     Value,
     /// The callee of a call, `new` or a Kotlin trailing lambda, and the type of a Kotlin constructor invocation of a
     /// supertype (`Base` of `: a.Base(…)`, whose qualifiers are types); a Kotlin or Java call (not an infix one), `new`
-    /// and that invocation included, has its arguments as its shape, a `Shape::Call`
+    /// and that invocation included, and a Rust call of a path or a method (not a macro) have their arguments as their
+    /// shape, a `Shape::Call`
     Call,
     /// A type position, an annotation, a JSX element
     Type,
@@ -329,22 +331,24 @@ pub enum Shape {
     /// The member an `Override` reference overrides: a function (else a property), its extension receiver (the last
     /// name, as `Declaration::receiver`) and the types of its parameters
     Override { function: bool, receiver: Option<u32>, parameters: Vec<Option<TypeRef>> },
-    /// The arguments of a Kotlin or Java call, on the reference of its callee: in source order, a named one with its
+    /// The arguments of a Kotlin, Java or Rust call, on the reference of its callee: in source order, a named one with its
     /// name, a Kotlin trailing lambda last; `spread` when one spreads an array (Kotlin `*items`). `enclosed` when the
     /// call is in a Kotlin lambda or anonymous function, an object expression, a Java anonymous class or a local
     /// declaration inside the declaration around it (`Reference::container`): a receiver of its own, which the summary
     /// doesn't show, may take a bare name or `this` before the type of that declaration (`buildList { add(0, item) }`).
     /// The constructor invocation of an object expression's supertype and a `new` of an anonymous class are of the code
-    /// around the object, not in it, as their arguments are
-    Call { arguments: Vec<(Option<u32>, Argument)>, spread: bool, enclosed: bool },
+    /// around the object, not in it, as their arguments are. `method` for a Rust method call (`x.f(a)`): its receiver
+    /// fills the `self` of the callee, and `arguments` holds the others only; a Rust path call (`Type::f(x, a)`) passes
+    /// the receiver as its first argument
+    Call { arguments: Vec<(Option<u32>, Argument)>, spread: bool, enclosed: bool, method: bool },
 }
 
 /// What an argument of a call is, as far as its syntax tells
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Argument {
-    /// Anything else: a name, a call, `null`, a real, a character, an unsigned or suffixed literal (`1L`, `1u`)
+    /// Anything else: a name, a call, `null`, a real, a character, an unsigned or suffixed literal (`1L`, `1u`, `1u8`)
     Expression,
-    /// A lambda, an anonymous function
+    /// A lambda, an anonymous function, a Rust closure
     Lambda,
     /// A string literal or template
     Text,
@@ -371,7 +375,7 @@ pub struct Constructor {
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Parameter {
     pub name: u32,
-    /// `None` when a type parameter is in the type: it matches any type
+    /// `None` when a type parameter is in the type, and for every Rust parameter: it matches any type
     pub type_ref: Option<TypeRef>,
     /// The type as the source writes it, for a review to show (`psi_tree::written_type`): its type arguments, `?`, a
     /// function type, Java's `[]` and `...`, without annotations, each run of whitespace one space (`Map<K, V>?`,
@@ -380,7 +384,7 @@ pub struct Parameter {
     pub shown_type: Option<String>,
     /// It has a default value (Kotlin `= …`)
     pub optional: bool,
-    /// Kotlin `vararg`, Java `…`
+    /// Kotlin `vararg`, Java `…`, the `...` of a Rust function of an `extern` block
     pub vararg: bool,
 }
 

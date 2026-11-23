@@ -1,22 +1,22 @@
-Function render in - Public TopLevel 1-29 @2 `fn render ( shapes : & [ Shape ] , scale : u32 ) -> Result < ( ) , Error >`
+Function render in - Public TopLevel 1-29 @2 (shapes: _, scale: _) `fn render ( shapes : & [ Shape ] , scale : u32 ) -> Result < ( ) , Error >`
 Constant THRESHOLD in - File TopLevel 31-31 @31 `const THRESHOLD : f64`
-Function build in - File TopLevel 33-35 @33 `fn build ( encoding : Encoding ) -> Stills`
+Function build in - File TopLevel 33-35 @33 (encoding: _) `fn build ( encoding : Encoding ) -> Stills`
 @2 :Error :Result :Shape
 @5 format! ?.len
-@6 ?.len()
-@7 ?.enumerate() ?.iter()
-@8 canvas canvas.draw()
-@10 THRESHOLD :Vec ?.area() ?.collect() ?.filter() ?.iter() ?.map()
-@11 Some ?.first()
+@6 ?.len(self)
+@7 ?.enumerate(self) ?.iter(self)
+@8 canvas canvas.draw(_,_,_)
+@10 THRESHOLD :Vec ?.area(self) ?.collect(self) ?.filter(self,Lambda) ?.iter(self) ?.map(self,Lambda)
+@11 Some ?.first(self)
 @12 log.info! log ?.name
-@14 ?.len()
+@14 ?.len(self)
 @15 println!
-@16 Err() Error MAX Error.TooMany()
+@16 Err(_) Error MAX Error.TooMany(_)
 @19 Circle :Circle Circle.default() Circle.radius Circle.scale
-@20 Ok() Some ?.last()
-@21 Some queue.pop() queue
-@22 ?.render()
+@20 Ok(_) Some ?.last(self)
+@21 Some queue.pop(self) queue
+@22 ?.render(self,_,_,_)
 @27 crate.NAME ?.as_str matches!
-@28 Ok()
+@28 Ok(_)
 @33 :Encoding :Stills
 @34 :Stills Stills.encoding

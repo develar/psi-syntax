@@ -3,7 +3,7 @@
 
 use crate::language::Language;
 use crate::summary::{DeclKind, MemberKind};
-use crate::test_support::{NONE, declaration, declarations_of, line_references, refs, summarize};
+use crate::test_support::{NONE, declaration, declarations_of, line_references, refs, signatures, summarize};
 
 fn header(source: &str, name: &str) -> String {
     let summary = summarize(Language::Rust, source.as_bytes());
@@ -49,7 +49,7 @@ fn the_tokens_of_a_macro_that_are_no_names() {
     let summary = summarize(Language::Rust, source.as_bytes());
     assert_eq!(line_references(&summary, 2), ["i#m"], "no keywords or metavariables of a body, nothing of its pattern");
     assert_eq!(line_references(&summary, 5), ["?.to_bits#f", "check!#f"]);
-    assert_eq!(line_references(&summary, 7), ["Some#f", "id!#f", "use_it()#f"], "`a` is bound by the pattern");
+    assert_eq!(line_references(&summary, 7), ["Some#f", "id!#f", "use_it(_)#f"], "`a` is bound by the pattern");
 }
 
 /// A capitalized name alone as the pattern of a match arm is a variant or a constant, a reference, as in any pattern
@@ -71,6 +71,32 @@ fn a_typed_self_makes_an_instance_member() {
     assert_eq!(declaration(&summary, "start").member, MemberKind::Instance);
     assert_eq!(declaration(&summary, "make").member, MemberKind::Static);
     assert_eq!(refs(&summary, "Arc"), ["2 :Arc"]);
+}
+
+/// A function has its parameters without the `self` of a method, a pattern of more than one name as `_`, of no type;
+/// the `...` of an `extern` block is a vararg; a function a macro declares has no signature
+#[test]
+fn a_function_has_its_parameters_without_self() {
+    let source = "impl Apps {\n  pub(crate) fn connect_page(&self, apps: &str, (a, b): (u8, u8)) {}\n  fn new(id: u32) -> Self { todo!() }\n}\nextern \"C\" {\n  fn printf(format: *const u8, ...) -> i32;\n}\nitems! { pub fn made(x: u8) {} }\n";
+    let summary = summarize(Language::Rust, source.as_bytes());
+    assert_eq!(signatures(&summary, "connect_page"), ["- (apps: _, _: _)"]);
+    assert_eq!(declaration(&summary, "connect_page").member, MemberKind::Instance);
+    assert_eq!(signatures(&summary, "new"), ["- (id: _)"]);
+    assert_eq!(signatures(&summary, "printf"), ["- (format: _, vararg _: _)"]);
+    assert_eq!(declaration(&summary, "made").signature, None);
+}
+
+/// A call of a path and of a method has the shape of its arguments, a method call with `self` for its receiver; a
+/// literal, a negative integer and a closure are told apart, a suffixed integer is an expression; a macro is no call
+#[test]
+fn a_call_has_the_shape_of_its_arguments() {
+    let source = "fn f(runner: Runner) {\n  runner.world.apps.connect_page(APPS, \"review:2\");\n  Apps::connect_page(&apps, -1, 2u8);\n  run(true, |x| x);\n  check!(go(1));\n  (runner.hook)(1);\n}\n";
+    let summary = summarize(Language::Rust, source.as_bytes());
+    assert_eq!(line_references(&summary, 2), ["?.apps#f", "?.connect_page(self,_,Text)#f", "?.world#f", "APPS#f"]);
+    assert_eq!(line_references(&summary, 3), ["Apps#f", "Apps.connect_page(_,Number,_)#f", "apps#f"]);
+    assert_eq!(line_references(&summary, 4), ["run(Boolean,Lambda)#f"]);
+    assert_eq!(line_references(&summary, 5), ["check!#f", "go#f"]);
+    assert_eq!(line_references(&summary, 6), ["?.hook#f"]);
 }
 
 /// A path from the crate root (`::core::mem`) and one up two modules (`super::super`) keep their segments

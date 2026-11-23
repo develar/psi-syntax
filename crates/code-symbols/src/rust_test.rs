@@ -169,11 +169,11 @@ fn references() {
     // a shorthand names the field and the local
     assert_eq!(refs(&summary, "radius"), ["19 Circle.radius"]);
     assert_eq!(refs(&summary, "encoding"), ["34 Stills.encoding"]);
-    assert_eq!(refs(&summary, "draw"), ["8 canvas.draw()"]);
+    assert_eq!(refs(&summary, "draw"), ["8 canvas.draw(_,_,_)"]);
     assert_eq!(refs(&summary, "THRESHOLD"), ["10 THRESHOLD"]);
     assert_eq!(refs(&summary, "info"), ["12 log.info!"]);
     assert_eq!(refs(&summary, "name"), ["12 ?.name"]);
     assert_eq!(refs(&summary, "NAME"), ["27 crate.NAME"]);
-    assert_eq!(refs(&summary, "TooMany"), ["16 Error.TooMany()"]);
+    assert_eq!(refs(&summary, "TooMany"), ["16 Error.TooMany(_)"]);
     assert!(summary.references.iter().filter(|it| it.role == Role::Macro).count() >= 4);
 }

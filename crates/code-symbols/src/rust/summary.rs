@@ -27,6 +27,12 @@
 //!   in its node.
 //! - **Fields**: a field of a struct expression or a struct pattern, a shorthand one too (`Stills { encoding }`), is a
 //!   `Value` reference qualified by the struct.
+//! - **Calls**: the callee of a call of a path (`f(a)`, `Type::f(x, a)`) and of a method (`x.f(a)`) has the arguments
+//!   as its `Shape::Call`, a method call with `method`: its receiver fills the `self` of the callee. A macro is no call,
+//!   nor is a call of a field (`(self.f)(a)`).
+//! - **Signatures**: a function has the parameters of its list as its `signature`, without the `self` of a method
+//!   (`member` says it is there), each named by its pattern when that is one name (else `_`), of no type
+//!   (`Parameter::type_ref`), the `...` of a function of an `extern` block a vararg. A function a macro declares has none.
 //! - **The header** of a function, a field, a constant or a static (`Declaration::header`) is the tokens of its node
 //!   before its body or its `=`, one space apart, without its attributes, doc comments, comments, visibility, the `;`
 //!   that ends it and the `,` that ends a `where`; a lifetime is one token (`'a`).
@@ -35,8 +41,11 @@
 //!   its attributes, and its name.
 
 use super::{CONTEXTUAL_KEYWORDS, Lines, PRIMITIVES, is_callee, is_outer_doc, leading_start, span};
-use crate::summary::{DeclKind, Declaration, FileSummary, LineSpan, MemberKind, Reach, Role};
+use crate::summary::{
+    Argument, DeclKind, Declaration, FileSummary, LineSpan, MemberKind, Parameter, Reach, Role, Shape, Signature,
+};
 use crate::summary_builder::{Bindings, SummaryBuilder, blank_declaration, end_line};
+use rust_syntax::ra_ap_syntax::ast::{HasArgList as _, HasName as _};
 use rust_syntax::ra_ap_syntax::{
     AstNode, NodeOrToken, SyntaxElement, SyntaxError, SyntaxKind as K, SyntaxNode, SyntaxToken, WalkEvent, ast,
 };
@@ -542,10 +551,11 @@ impl<'t> Walk<'t> {
                 self.reference(text, line, role, Some(qualifier));
             }
             K::METHOD_CALL_EXPR => {
-                let receiver =
-                    ast::MethodCallExpr::cast(parent).and_then(|it| it.receiver()).map(|it| it.syntax().clone());
+                let Some(call) = ast::MethodCallExpr::cast(parent) else { return };
+                let receiver = call.receiver().map(|it| it.syntax().clone());
                 let qualifier = self.qualifier_of(receiver);
-                self.reference(text, line, Role::Call, Some(qualifier));
+                let shape = self.call_shape(call.arg_list(), true);
+                self.call_reference(text, line, Some(qualifier), shape);
             }
             // the field of a struct expression or pattern, which `field` reads
             K::RECORD_EXPR_FIELD | K::RECORD_PAT_FIELD => {}
@@ -566,6 +576,7 @@ impl<'t> Walk<'t> {
             Some(segments) => self.qualifier_ids(&segments),
             None => Vec::new(),
         });
+        let mut shape = None;
         let role = match path.parent() {
             Some(outer) if outer.kind() != K::PATH => match outer.kind() {
                 K::PATH_TYPE => {
@@ -574,7 +585,11 @@ impl<'t> Walk<'t> {
                     }
                     Role::Type
                 }
-                K::PATH_EXPR if is_callee(&outer) => Role::Call,
+                K::PATH_EXPR if is_callee(&outer) => {
+                    let arguments = outer.parent().and_then(ast::CallExpr::cast).and_then(|it| it.arg_list());
+                    shape = self.call_shape(arguments, false);
+                    Role::Call
+                }
                 K::MACRO_CALL => Role::Macro,
                 K::RECORD_EXPR | K::RECORD_PAT => Role::Type,
                 _ => Role::Value,
@@ -583,7 +598,47 @@ impl<'t> Walk<'t> {
             _ if qualifier.is_none() && segment.children().any(|it| it.kind() == K::GENERIC_ARG_LIST) => Role::Type,
             _ => Role::Value,
         };
-        self.reference(text, line, role, qualifier);
+        if role == Role::Call {
+            self.call_reference(text, line, qualifier, shape);
+        } else {
+            self.reference(text, line, role, qualifier);
+        }
+    }
+
+    /// The reference of a callee, with the shape of its arguments
+    fn call_reference(&mut self, name: &'t str, line: u32, qualifier: Option<Vec<u32>>, shape: Option<u32>) {
+        if let Some(index) = self.reference(name, line, Role::Call, qualifier) {
+            self.out.references[index].shape = shape;
+        }
+    }
+
+    /// The interned `Shape::Call` of the arguments `list`, of a method call (`method`) or of a path
+    fn call_shape(&mut self, list: Option<ast::ArgList>, method: bool) -> Option<u32> {
+        let arguments = list?.args().map(|it| (None, argument(&it))).collect();
+        Some(self.out.intern_shape(Shape::Call { arguments, spread: false, enclosed: false, method }))
+    }
+
+    /// The parameters of the function `node` (`Declaration::signature`), without its `self`
+    fn signature(&mut self, node: &SyntaxNode) -> Signature {
+        let list = ast::Fn::cast(node.clone()).and_then(|it| it.param_list());
+        let parameters = list
+            .iter()
+            .flat_map(ast::ParamList::params)
+            .map(|parameter| {
+                let name = match parameter.pat() {
+                    Some(ast::Pat::IdentPat(pattern)) => pattern.name().map(|it| self.slice(it.syntax().text_range())),
+                    _ => None,
+                };
+                Parameter {
+                    name: self.out.intern(name.unwrap_or("_")),
+                    type_ref: None,
+                    shown_type: None,
+                    optional: false,
+                    vararg: parameter.dotdotdot_token().is_some(),
+                }
+            })
+            .collect();
+        Signature { parameters }
     }
 
     /// `S { field: value }`, `S { field }` and `let S { field: pattern } = …`: the field is a member of the struct, never a
@@ -648,6 +703,9 @@ impl<'t> Walk<'t> {
                 blank_declaration(self.out.intern(text), traits.kind, traits.reach, traits.member, self.container());
             declaration.receiver = traits.receiver;
             declaration.test = kind == DeclKind::Function && is_test(node);
+            if kind == DeclKind::Function {
+                declaration.signature = Some(self.signature(node));
+            }
             declaration.header =
                 matches!(kind, DeclKind::Function | DeclKind::Value | DeclKind::Constant).then(|| self.header(node));
             let at = Placed {
@@ -1285,6 +1343,28 @@ impl Tokens<'_> {
         self.after_colons = false;
         self.after_group = false;
         self.last = None;
+    }
+}
+
+/// What an argument of a call is: a string literal, an integer without a suffix (`-1` too), `true` or `false`, a
+/// closure; any other expression, a byte string and a C string included
+fn argument(expression: &ast::Expr) -> Argument {
+    let literal = |expression: &ast::Expr| match expression {
+        ast::Expr::Literal(literal) => Some(literal.kind()),
+        _ => None,
+    };
+    let integer = |kind: Option<ast::LiteralKind>| matches!(kind, Some(ast::LiteralKind::IntNumber(number)) if number.suffix().is_none());
+    match expression {
+        ast::Expr::ClosureExpr(_) => Argument::Lambda,
+        ast::Expr::PrefixExpr(prefix) if prefix.op_kind() == Some(ast::UnaryOp::Neg) => {
+            if prefix.expr().is_some_and(|it| integer(literal(&it))) { Argument::Number } else { Argument::Expression }
+        }
+        _ => match literal(expression) {
+            Some(ast::LiteralKind::String(_)) => Argument::Text,
+            Some(ast::LiteralKind::Bool(_)) => Argument::Boolean,
+            kind if integer(kind.clone()) => Argument::Number,
+            _ => Argument::Expression,
+        },
     }
 }
 
