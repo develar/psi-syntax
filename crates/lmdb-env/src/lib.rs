@@ -243,6 +243,27 @@ impl Store {
         found.ok().flatten()
     }
 
+    /// `read` of the values of `keys` in `table`, in their order, where the map holds them, inside one read
+    /// transaction: a reader that searches many large values takes one reader slot and copies no value. A key without
+    /// a value, or one whose read failed, is None. None when the transaction does not begin. The slices live only as
+    /// long as the call; `read` may hand them to other threads until it returns.
+    /// `read` must not use the store: it runs under the process's gate (`Shared::gated`).
+    pub fn get_many_with<R>(
+        &self,
+        table: Table,
+        keys: &[&[u8]],
+        read: impl FnOnce(&[Option<&[u8]>]) -> R,
+    ) -> Option<R> {
+        let mut read = Some(read);
+        let found = self.shared().gated(|env| {
+            let txn = env.read_txn()?;
+            let values: Vec<Option<&[u8]>> =
+                keys.iter().map(|key| self.tables[table.0].get(&txn, key).ok().flatten()).collect();
+            Ok(read.take().map(|read| read(&values)))
+        });
+        found.ok().flatten()
+    }
+
     /// The values of `keys` in `table`, in their order, read in one transaction.
     pub fn get_all(&self, table: Table, keys: &[&[u8]]) -> Vec<Option<Vec<u8>>> {
         let found = self.shared().gated(|env| {
@@ -915,6 +936,29 @@ mod tests {
         store.clear_table(a).unwrap();
         assert_eq!(store.contains_all(a, &[b"k"]), [false]);
         assert_eq!(store.get(b, b"k").as_deref(), Some(&b"2"[..]), "the other table keeps its entry");
+        drop(store);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// One transaction hands every value where the map holds it, a large one too, and other threads read them.
+    #[test]
+    fn many_values_are_read_in_one_transaction_where_the_map_holds_them() {
+        let dir = scratch("get-many");
+        let store = Store::open(&dir, &Config { map_size: 16 << 20, ..TEST }, &[("tables", 1)], &[]).unwrap();
+        let table = store.table(0).unwrap();
+        let large = vec![7u8; 3 << 20];
+        store.put(table, &[(b"a".to_vec(), b"1".to_vec()), (b"large".to_vec(), large.clone())]).unwrap();
+        let lens = store.get_many_with(table, &[b"large", b"missing", b"a"], |values| {
+            assert_eq!(values[0], Some(&large[..]));
+            std::thread::scope(|scope| {
+                let sums: Vec<_> = values
+                    .iter()
+                    .map(|v| scope.spawn(move || v.map(|bytes| bytes.iter().map(|&b| b as usize).sum::<usize>())))
+                    .collect();
+                sums.into_iter().map(|s| s.join().unwrap()).collect::<Vec<_>>()
+            })
+        });
+        assert_eq!(lens, Some(vec![Some(7 * (3 << 20)), None, Some(b'1' as usize)]));
         drop(store);
         let _ = std::fs::remove_dir_all(&dir);
     }
