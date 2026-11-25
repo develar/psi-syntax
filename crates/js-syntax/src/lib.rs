@@ -31,6 +31,9 @@ use oxc_span::SourceType;
 
 thread_local! {
     static ALLOCATOR: RefCell<Allocator> = RefCell::new(Allocator::default());
+    /// The arena of `with_fragment`, apart from the file's: a walk reads its file's fragments while the file's tree,
+    /// in `ALLOCATOR`, lives.
+    static FRAGMENT_ALLOCATOR: RefCell<Allocator> = RefCell::new(Allocator::default());
 }
 
 /// How oxc reads a file: TypeScript or JavaScript, with JSX or without. Module or script is decided by the file
@@ -212,6 +215,23 @@ pub fn with_program<R: Send>(
     } else {
         None
     }
+}
+
+/// Parse `text`, a fragment of a file that the language writes in its comments (a JSDoc tag's type or its `@import`,
+/// which TypeScript reads in a JavaScript file), as `dialect` and hand the result to `read`: on the calling thread, in
+/// an arena of its own, so a walk of the file's tree, which `with_program` holds, reads its fragments as it goes. One
+/// parse, no recovery: a fragment that is no source of the language is fatal, and `Parsed::program` is None. None when
+/// the fragment nests deeper than the thread's stack holds (`stack_needed`). `read` parses no fragment of its own.
+pub fn with_fragment<R>(dialect: Dialect, text: &str, read: impl FnOnce(&Parsed<'_>) -> R) -> Option<R> {
+    if stack_needed(text.as_bytes()) > psi_builder::stack::STACK {
+        return None;
+    }
+    Some(FRAGMENT_ALLOCATOR.with(|cell| {
+        let mut allocator = cell.borrow_mut();
+        allocator.reset();
+        let (ret, _) = oxc_parse(&allocator, text, dialect.source_type(), Read { recover: false, ..Read::default() });
+        read(&Parsed { ret, recovered: false })
+    }))
 }
 
 /// The parses after a fatal one: each blanks one more region of the text (`recover::blank`), so a file with that many
@@ -506,6 +526,19 @@ mod tests {
                 .0,
             (false, 2)
         );
+    }
+
+    /// A fragment parses while the file's tree lives, in an arena of its own; a fatal one has no program, recovery off.
+    #[test]
+    fn a_fragment_parses_beside_the_file() {
+        let src = b"/** @type {Map<string, T>} */\nlet m;\n";
+        let ((file, fragment, fatal), _) = with_program(Dialect::JavaScript, src, Read::default(), |p| {
+            let fragment = with_fragment(Dialect::TypeScript, "var _: Map<string, T>;", |f| f.program().map(|p| p.body.len()));
+            let fatal = with_fragment(Dialect::TypeScript, "var _: function(string);", |f| f.program().is_some());
+            (p.program.body.len(), fragment, fatal)
+        })
+        .unwrap();
+        assert_eq!((file, fragment, fatal), (1, Some(Some(1)), Some(false)));
     }
 
     /// Tokens come only when asked for, in source order; a fatal parse is parsed again around its error.
