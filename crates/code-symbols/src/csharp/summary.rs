@@ -426,11 +426,11 @@ impl<'t> Walk<'t> {
         match alias {
             Some(alias) => {
                 let Some((name, path)) = segments.split_last() else { return };
-                self.core.out.add_import_name(path, name, Some(alias), false, line);
+                self.core.out.add_import_name(path, name, Some(alias), None, line);
                 let qualifier = (!path.is_empty()).then(|| self.core.out.ids(path));
                 self.reference(name, line, Role::Import, qualifier, None);
             }
-            None => self.core.out.add_import_all(&segments, false, line),
+            None => self.core.out.add_import_all(&segments, None, line),
         }
     }
 

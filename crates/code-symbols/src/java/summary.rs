@@ -1130,9 +1130,9 @@ impl<'t> Walk<'t> {
         let line = self.core.line_at(id);
         // by its `*`, not `isOnDemand`'s dot: `import a.b.;` imports `b`
         if self.has_token(id, T::ASTERISK) {
-            self.core.out.add_import_all(&segments, false, line);
+            self.core.out.add_import_all(&segments, None, line);
         } else if let Some((name, path)) = segments.split_last() {
-            self.core.out.add_import_name(path, name, None, false, line);
+            self.core.out.add_import_name(path, name, None, None, line);
             let qualifier = (!path.is_empty()).then(|| self.core.out.ids(path));
             self.reference(name, line, Role::Import, qualifier, None);
         }

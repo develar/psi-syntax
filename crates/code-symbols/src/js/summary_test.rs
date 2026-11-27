@@ -76,9 +76,9 @@ fn imports() {
     );
     let reexport =
         summary.imports.iter().find(|it| it.target == ImportTarget::Name(summary.name_id("Circle").unwrap())).unwrap();
-    assert!(reexport.exported);
+    assert_eq!(reexport.exported, Some(Reach::Public));
     assert_eq!(declaration(&summary, "Circle").reach, Reach::Public);
-    assert!(summary.imports.iter().any(|it| it.target == ImportTarget::All && it.exported));
+    assert!(summary.imports.iter().any(|it| it.target == ImportTarget::All && it.exported == Some(Reach::Public)));
     assert_eq!(declarations_of(&summary, "geometry"), ["Binding geometry in -"]);
     assert_eq!(declaration(&summary, "useLocalState").reach, Reach::File);
     assert_eq!(refs(&summary, "useLocalState"), ["11 useLocalState()"]);

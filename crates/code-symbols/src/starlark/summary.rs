@@ -141,7 +141,7 @@ impl<'t> Walk<'t> {
                 path: Vec::new(),
                 target: ImportTarget::Name(target),
                 alias,
-                exported: false,
+                exported: None,
                 specifier: Some(label.clone()),
                 line,
             });

@@ -62,7 +62,7 @@ fn render_with(summary: &FileSummary, full: bool) -> String {
         if let Some(specifier) = &import.specifier {
             let _ = write!(out, " from {specifier:?}");
         }
-        let _ = writeln!(out, "{} @{}", if import.exported { " exported" } else { "" }, import.line);
+        let _ = writeln!(out, "{} @{}", if import.exported.is_some() { " exported" } else { "" }, import.line);
     }
     if full && !summary.import_lines.is_empty() {
         let spans: Vec<String> = summary.import_lines.iter().map(|it| format!("{}-{}", it.start, it.end)).collect();

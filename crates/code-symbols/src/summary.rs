@@ -58,8 +58,10 @@ pub struct Import {
     pub target: ImportTarget,
     /// The local name: `D` of `import a.b.C as D`, `X` of `import X from "m"`
     pub alias: Option<u32>,
-    /// Rust `pub use`, TypeScript `export … from`: the file passes the name on
-    pub exported: bool,
+    /// The reach the file passes the name on at: Rust `pub use` (`Public`), `pub(crate) use` (`Module`), `pub(super)
+    /// use` (`Up`), `pub(in …) use` (`Depth`), TypeScript `export … from` (`Public`); `None` for an import of the file
+    /// alone
+    pub exported: Option<Reach>,
     /// The TypeScript module string, as written: `./m` of `from "./m"`
     pub specifier: Option<String>,
     pub line: u32,

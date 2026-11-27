@@ -897,7 +897,7 @@ impl<'t> Walk<'t> {
         let Some(segments) = self.path_of(expression) else { return };
         let line = self.line_of(id);
         if psi::kt_import_directive_is_all_under(self.tree, id) {
-            self.out.add_import_all(&segments, false, line);
+            self.out.add_import_all(&segments, None, line);
             return;
         }
         let Some((name, path)) = segments.split_last() else { return };
@@ -910,7 +910,7 @@ impl<'t> Walk<'t> {
             psi::kt_qualified_expression_get_selector_expression(self.tree, expression)
         };
         let name_line = last.map_or(line, |it| self.line_of(it));
-        self.out.add_import_name(path, name, alias_text, false, line);
+        self.out.add_import_name(path, name, alias_text, None, line);
         let path_ids = self.out.ids(path);
         self.reference(name, name_line, Role::Import, (!path.is_empty()).then_some(path_ids), None);
         if let (Some(alias), Some(alias_text)) = (alias, alias_text) {

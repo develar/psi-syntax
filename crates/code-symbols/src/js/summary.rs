@@ -1030,7 +1030,7 @@ impl<'s> Walk<'_, 's> {
             path: Vec::new(),
             target,
             alias: Some(alias_id),
-            exported,
+            exported: exported.then_some(Reach::Public),
             specifier: Some(specifier),
             line: self.source.line(alias.start),
         });
@@ -1047,7 +1047,7 @@ impl<'s> Walk<'_, 's> {
             path: Vec::new(),
             target: ImportTarget::Name(target),
             alias: alias_id,
-            exported,
+            exported: exported.then_some(Reach::Public),
             specifier: Some(specifier.to_string()),
             line: self.source.line(name.start),
         });
@@ -1142,7 +1142,7 @@ impl<'s> Walk<'_, 's> {
                 path: Vec::new(),
                 target: ImportTarget::All,
                 alias: None,
-                exported: true,
+                exported: Some(Reach::Public),
                 specifier: Some(specifier),
                 line: self.source.line(export.span.start),
             }),

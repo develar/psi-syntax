@@ -44,7 +44,7 @@ fn a_rust_use_binds_the_name() {
         .iter()
         .find(|it| it.target == ImportTarget::Name(summary.name_id("ControlOwner").unwrap()))
         .unwrap();
-    assert!(import.exported);
+    assert_eq!(import.exported, Some(Reach::Module), "`pub(crate) use` passes the name on in its crate");
     assert_eq!(import.path.iter().map(|it| summary.name(*it)).collect::<Vec<_>>(), ["avl_wire", "program", "lane"]);
     assert_eq!(
         refs(&summary, "ControlOwner"),
@@ -64,6 +64,28 @@ fn a_rust_use_binds_the_name() {
             .iter()
             .any(|it| it.target == ImportTarget::All && it.path.iter().map(|it| summary.name(*it)).eq(["super"]))
     );
+}
+
+#[test]
+fn a_rust_use_passes_its_names_on_at_its_own_reach() {
+    let source = b"mod scope;
+pub use scope::*;
+mod notes;
+pub(crate) use notes::*;
+mod lines;
+pub(super) use lines::{Lines, line_of as line};
+use std::collections::HashMap;
+use super::*;
+";
+    let summary = summarize(Language::Rust, source);
+    let exported = |line: u32| -> Vec<Option<Reach>> {
+        summary.imports.iter().filter(|it| it.line == line).map(|it| it.exported).collect()
+    };
+    assert_eq!(exported(2), [Some(Reach::Public)], "a glob `pub use`");
+    assert_eq!(exported(4), [Some(Reach::Module)], "a glob `pub(crate) use`");
+    assert_eq!(exported(6), [Some(Reach::Up(1)), Some(Reach::Up(1))], "each name of a list, an alias too");
+    assert_eq!(exported(7), [None]);
+    assert_eq!(exported(8), [None], "a glob of the file alone");
 }
 
 #[test]

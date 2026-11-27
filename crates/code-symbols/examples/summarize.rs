@@ -151,7 +151,7 @@ fn resolved(path: &str, summary: &FileSummary) -> Value {
           ImportTarget::Namespace => "namespace".to_string(),
         },
         "alias": it.alias.map(name),
-        "exported": it.exported,
+        "exported": it.exported.is_some(),
         "specifier": it.specifier,
         "line": it.line,
       })).collect::<Vec<_>>(),

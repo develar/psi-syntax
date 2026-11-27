@@ -911,7 +911,7 @@ impl<'t> Walk<'t> {
                 stack[start..].reverse();
             } else if tree.star_token().is_some() {
                 let line = self.line(usize::from(tree.syntax().text_range().start()));
-                self.out.add_import_all(&path, is_exported(reach), line);
+                self.out.add_import_all(&path, exported(reach), line);
             } else if let Some(last) = last {
                 let alias = tree.rename().map(|it| it.syntax().clone());
                 self.use_name(node, path, last, alias.as_ref(), reach);
@@ -951,7 +951,7 @@ impl<'t> Walk<'t> {
                 .find(|token| matches!(token.kind(), K::IDENT | K::UNDERSCORE))
         });
         let alias_text = alias_token.as_ref().map(|it| self.slice(it.text_range()));
-        self.out.add_import_name(before, name, alias_text, is_exported(reach), line);
+        self.out.add_import_name(before, name, alias_text, exported(reach), line);
         let path_ids = self.out.ids(before);
         self.reference(name, line, Role::Import, (!before.is_empty()).then_some(path_ids));
         let bound = alias_text.unwrap_or(name);
@@ -1371,6 +1371,11 @@ fn argument(expression: &ast::Expr) -> Argument {
 /// `pub use` passes names on, and so do `pub(crate) use`, `pub(super) use` and `pub(in path) use`
 const fn is_exported(reach: Reach) -> bool {
     matches!(reach, Reach::Public | Reach::Module | Reach::Up(_) | Reach::Depth(_))
+}
+
+/// The reach a `use` of `reach` passes its names on at (`Import::exported`): `None` for a `use` of its file alone
+const fn exported(reach: Reach) -> Option<Reach> {
+    if is_exported(reach) { Some(reach) } else { None }
 }
 
 const fn is_trivia(kind: K) -> bool {

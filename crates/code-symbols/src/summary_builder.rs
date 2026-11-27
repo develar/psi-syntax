@@ -313,7 +313,7 @@ impl<'t> SummaryBuilder<'t> {
         path: &[&'t str],
         name: &'t str,
         alias: Option<&'t str>,
-        exported: bool,
+        exported: Option<Reach>,
         line: u32,
     ) {
         let path = self.ids(path);
@@ -328,7 +328,7 @@ impl<'t> SummaryBuilder<'t> {
     }
 
     /// `import a.b.*`
-    pub(crate) fn add_import_all(&mut self, path: &[&'t str], exported: bool, line: u32) {
+    pub(crate) fn add_import_all(&mut self, path: &[&'t str], exported: Option<Reach>, line: u32) {
         let path = self.ids(path);
         self.imports.push(Import { path, target: ImportTarget::All, alias: None, exported, specifier: None, line });
     }
