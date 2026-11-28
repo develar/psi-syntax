@@ -1084,8 +1084,9 @@ of 10 000 `||` or `&&` operands (`Evaluate`, "C# deviations"). Superlinear walks
 file (`file_facts`) at 100 000: a call chain `a.f().f()…` 24.2 s (each call's end read through `own_range`, whose
 descent to the first token is the chain's depth; now `own_end`, 0.5 s), a class of 100 000 fields or methods and an
 enum of 100 000 members 16.8, 29.0 and > 30 s (the primary parameter list looked up among all members for each name;
-now read only up to its slot, 0.13-0.40 s). A doc comment of 100 000 attributes or nested elements still takes 18.8 s
-and > 30 s (`sites::comment_kind` reads its line back from each word: all languages, open).
+now read only up to its slot, 0.13-0.40 s). A doc comment of 100 000 attributes or nested elements still took 18.8 s
+and > 30 s (`sites::comment_kind` read its line back from each word); every language now reads a comment's words
+forward (`sites::CommentKinds`, #245): 0.04-0.14 s.
 
 ### C# literals made once (child of "the C# parse speed after its six speedups"), 2026-11-03
 
