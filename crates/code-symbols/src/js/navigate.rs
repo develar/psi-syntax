@@ -809,21 +809,21 @@ impl<'t> Walk<'t> {
     }
 
     /// The key of a member: its name the declaration of the member, a computed one code
-    fn member_key(&mut self, key: &PropertyKey<'_>, computed: bool, kind: ReferenceKind) {
+    fn member_key(&mut self, key: &PropertyKey<'_>, kind: ReferenceKind) {
         match key {
-            PropertyKey::StaticIdentifier(it) if !computed => self.unbound(it.span, kind, None, Access::Read),
+            PropertyKey::StaticIdentifier(it) => self.unbound(it.span, kind, None, Access::Read),
             PropertyKey::PrivateIdentifier(it) => self.unbound(it.span, kind, None, Access::Read),
-            key if computed => self.visit_property_key(key),
+            key if key.is_computed() => self.visit_property_key(key),
             _ => {}
         }
     }
 
     /// The name of a declaration of the member kind: bound to itself, the declaration of no scope
-    fn member_declaration(&mut self, key: &PropertyKey<'_>, computed: bool) {
+    fn member_declaration(&mut self, key: &PropertyKey<'_>) {
         match key {
-            PropertyKey::StaticIdentifier(it) if !computed => self.declaration(it.span, None, Space::Value),
+            PropertyKey::StaticIdentifier(it) => self.declaration(it.span, None, Space::Value),
             PropertyKey::PrivateIdentifier(it) => self.declaration(it.span, None, Space::Value),
-            key if computed => self.visit_property_key(key),
+            key if key.is_computed() => self.visit_property_key(key),
             _ => {}
         }
     }
@@ -852,7 +852,7 @@ impl<'t> Walk<'t> {
                             }
                         }
                         AssignmentTargetProperty::AssignmentTargetPropertyProperty(it) => {
-                            self.aside(|walk| walk.pattern_key(&it.name, it.computed));
+                            self.aside(|walk| walk.pattern_key(&it.name));
                             self.at_site(Site::Destructured, |walk| walk.target_with_default(&it.binding));
                         }
                     }
@@ -905,8 +905,8 @@ impl<'t> Walk<'t> {
 
     /// The key of a property of a pattern or of a destructuring target that names another binding (`{ key: name }`): a
     /// name no scope binds, a computed one code
-    fn pattern_key(&mut self, key: &PropertyKey<'_>, computed: bool) {
-        if computed {
+    fn pattern_key(&mut self, key: &PropertyKey<'_>) {
+        if key.is_computed() {
             self.visit_property_key(key);
         } else if let PropertyKey::StaticIdentifier(key) = key {
             self.unbound(key.span, ReferenceKind::Value, None, Access::Read);
@@ -964,7 +964,7 @@ impl<'t> Walk<'t> {
         for decorator in field.decorators {
             self.visit_decorator(decorator);
         }
-        self.member_declaration(field.key, field.computed);
+        self.member_declaration(field.key);
         if let Some(annotation) = field.annotation {
             self.visit_ts_type_annotation(annotation);
         }
@@ -1090,7 +1090,7 @@ impl<'a> Visit<'a> for Walk<'_> {
             }
             return;
         }
-        self.member_key(&it.key, it.computed, ReferenceKind::Value);
+        self.member_key(&it.key, ReferenceKind::Value);
         self.visit_expression(&it.value);
     }
 
@@ -1206,7 +1206,7 @@ impl<'a> Visit<'a> for Walk<'_> {
             BindingPattern::ObjectPattern(pattern) => {
                 for property in &pattern.properties {
                     if !property.shorthand {
-                        self.aside(|walk| walk.pattern_key(&property.key, property.computed));
+                        self.aside(|walk| walk.pattern_key(&property.key));
                     }
                     // `{ total }` names the property it reads; `{ key: total }` takes a value apart
                     let site = if property.shorthand { Site::Shorthand } else { Site::Destructured };
@@ -1313,7 +1313,7 @@ impl<'a> Visit<'a> for Walk<'_> {
         for decorator in &it.decorators {
             self.visit_decorator(decorator);
         }
-        self.member_declaration(&it.key, it.computed);
+        self.member_declaration(&it.key);
         self.function(&it.value, false, LocalKind::Parameter);
     }
 
@@ -1323,14 +1323,14 @@ impl<'a> Visit<'a> for Walk<'_> {
     }
 
     fn visit_ts_property_signature(&mut self, it: &TSPropertySignature<'a>) {
-        self.member_declaration(&it.key, it.computed);
+        self.member_declaration(&it.key);
         if let Some(annotation) = &it.type_annotation {
             self.visit_ts_type_annotation(annotation);
         }
     }
 
     fn visit_ts_method_signature(&mut self, it: &TSMethodSignature<'a>) {
-        self.member_declaration(&it.key, it.computed);
+        self.member_declaration(&it.key);
         self.function_scope(LocalKind::Other, |walk| {
             js::walk_signature(
                 walk,

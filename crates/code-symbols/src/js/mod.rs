@@ -177,7 +177,6 @@ pub(crate) fn doc_lines(program: &Program<'_>, source: &Source<'_>) -> Vec<(u32,
 pub(crate) struct Field<'n, 'a> {
     pub(crate) decorators: &'n [Decorator<'a>],
     pub(crate) key: &'n PropertyKey<'a>,
-    pub(crate) computed: bool,
     pub(crate) span: Span,
     pub(crate) is_static: bool,
     pub(crate) private: bool,
@@ -191,7 +190,6 @@ macro_rules! field_of {
         $crate::js::Field {
             decorators: &$it.decorators,
             key: &$it.key,
-            computed: $it.computed,
             span: $it.span,
             is_static: $it.r#static,
             private: $it.accessibility == Some(js_syntax::oxc_ast::ast::TSAccessibility::Private)

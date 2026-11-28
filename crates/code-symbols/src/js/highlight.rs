@@ -238,10 +238,10 @@ impl Marks<'_> {
             }
             BindingPattern::ObjectPattern(it) => {
                 for property in &it.properties {
-                    if property.computed {
-                        self.visit_property_key(&property.key);
-                    } else if let PropertyKey::StaticIdentifier(key) = &property.key {
-                        self.plain(key.span);
+                    match &property.key {
+                        PropertyKey::StaticIdentifier(key) => self.plain(key.span),
+                        key if key.is_computed() => self.visit_property_key(key),
+                        _ => {}
                     }
                     self.bind_pattern(&property.value, style);
                 }
@@ -409,13 +409,13 @@ impl Marks<'_> {
     }
 
     /// The name of a key of a member in `style`; a computed key is code
-    fn key(&mut self, key: &PropertyKey<'_>, computed: bool, style: u32) {
+    fn key(&mut self, key: &PropertyKey<'_>, style: u32) {
         match key {
-            PropertyKey::StaticIdentifier(it) if !computed => self.mark(it.span, style),
+            PropertyKey::StaticIdentifier(it) => self.mark(it.span, style),
             PropertyKey::PrivateIdentifier(it) => self.mark(it.span, style),
             // a quoted name of a member is the member's (`"data-testid"?: string`)
-            PropertyKey::StringLiteral(it) if !computed => self.mark(it.span, style),
-            key if computed => self.visit_property_key(key),
+            PropertyKey::StaticStringLiteral(it) => self.mark(it.span, style),
+            key if key.is_computed() => self.visit_property_key(key),
             _ => {}
         }
     }
@@ -439,7 +439,7 @@ impl Marks<'_> {
         for decorator in field.decorators {
             self.visit_decorator(decorator);
         }
-        self.key(field.key, field.computed, if field.is_static { STATIC_FIELD } else { FIELD });
+        self.key(field.key, if field.is_static { STATIC_FIELD } else { FIELD });
         if let Some(annotation) = field.annotation {
             self.visit_ts_type_annotation(annotation);
         }
@@ -592,12 +592,12 @@ impl<'a> Visit<'a> for Marks<'_> {
         for decorator in &it.decorators {
             self.visit_decorator(decorator);
         }
-        self.key(&it.key, it.computed, if it.r#static { STATIC_METHOD } else { METHOD });
+        self.key(&it.key, if it.r#static { STATIC_METHOD } else { METHOD });
         self.function_scope(&it.value);
     }
 
     fn visit_ts_method_signature(&mut self, it: &TSMethodSignature<'a>) {
-        self.key(&it.key, it.computed, METHOD);
+        self.key(&it.key, METHOD);
         let scope = self.push();
         js::walk_signature(
             self,
@@ -610,7 +610,7 @@ impl<'a> Visit<'a> for Marks<'_> {
     }
 
     fn visit_ts_property_signature(&mut self, it: &TSPropertySignature<'a>) {
-        self.key(&it.key, it.computed, FIELD);
+        self.key(&it.key, FIELD);
         if let Some(annotation) = &it.type_annotation {
             self.visit_ts_type_annotation(annotation);
         }
@@ -633,8 +633,8 @@ impl<'a> Visit<'a> for Marks<'_> {
         let function =
             it.method || matches!(it.value, Expression::ArrowFunctionExpression(_) | Expression::FunctionExpression(_));
         // a string key is a string, but of a method (`get "name"() {}`)
-        if it.method || it.kind != PropertyKind::Init || !matches!(it.key, PropertyKey::StringLiteral(_)) {
-            self.key(&it.key, it.computed, if function { METHOD } else { FIELD });
+        if it.method || it.kind != PropertyKind::Init || !matches!(it.key, PropertyKey::StaticStringLiteral(_) | PropertyKey::StringLiteral(_)) {
+            self.key(&it.key, if function { METHOD } else { FIELD });
         }
         self.visit_expression(&it.value);
     }

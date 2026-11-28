@@ -382,12 +382,12 @@ impl<'s> Walk<'_, 's> {
 
     /// The name a member key declares: an identifier, a private name, a string without escapes that reads as an
     /// identifier (its content), a computed identifier
-    fn key_name(&self, key: &PropertyKey<'_>, computed: bool) -> Option<(Span, &'s str)> {
+    fn key_name(&self, key: &PropertyKey<'_>) -> Option<(Span, &'s str)> {
         let span = match key {
             PropertyKey::StaticIdentifier(it) => it.span,
             PropertyKey::PrivateIdentifier(it) => it.span,
-            PropertyKey::Identifier(it) if computed => it.span,
-            PropertyKey::StringLiteral(it) if !computed && it.span.size() > 2 => {
+            PropertyKey::Identifier(it) => it.span,
+            PropertyKey::StaticStringLiteral(it) if it.span.size() > 2 => {
                 Span::new(it.span.start + 1, it.span.end - 1)
             }
             _ => return None,
@@ -400,8 +400,8 @@ impl<'s> Walk<'_, 's> {
     }
 
     /// Walks the code of a key: a computed one but a computed identifier that names the member
-    fn key_code(&mut self, key: &PropertyKey<'_>, computed: bool) {
-        if computed && !matches!(key, PropertyKey::Identifier(_)) {
+    fn key_code(&mut self, key: &PropertyKey<'_>) {
+        if key.is_computed() && !matches!(key, PropertyKey::Identifier(_)) {
             self.visit_property_key(key);
         }
     }
@@ -594,7 +594,7 @@ impl<'s> Walk<'_, 's> {
             }
             BindingPattern::ObjectPattern(it) => {
                 for property in &it.properties {
-                    if property.computed {
+                    if property.key.is_computed() {
                         self.visit_property_key(&property.key);
                     }
                     self.pattern_code(&property.value);
@@ -723,14 +723,9 @@ impl<'s> Walk<'_, 's> {
     }
 
     /// A member of a class, the span of its node without its decorators
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "the parts of a member that its declaration reads, of three node types"
-    )]
     fn member_decl(
         &self,
         key: &PropertyKey<'_>,
-        computed: bool,
         span: Span,
         decorators: &[Decorator<'_>],
         kind: DeclKind,
@@ -740,7 +735,7 @@ impl<'s> Walk<'_, 's> {
         if self.is_local() || self.holder() != Some(Holder::Class) {
             return None;
         }
-        let (name, text) = self.key_name(key, computed)?;
+        let (name, text) = self.key_name(key)?;
         let start = decorators
             .last()
             .map_or(span.start, |it| first_token_after(self.tokens, it.span.end).unwrap_or(span.start));
@@ -770,7 +765,6 @@ impl<'s> Walk<'_, 's> {
             .and_then(|kind| {
                 self.member_decl(
                     &method.key,
-                    method.computed,
                     method.span,
                     &method.decorators,
                     kind,
@@ -789,7 +783,7 @@ impl<'s> Walk<'_, 's> {
             for decorator in &method.decorators {
                 walk.visit_decorator(decorator);
             }
-            walk.key_code(&method.key, method.computed);
+            walk.key_code(&method.key);
             walk.function_scope(&method.value, false);
         });
     }
@@ -798,7 +792,6 @@ impl<'s> Walk<'_, 's> {
         let decl = self
             .member_decl(
                 field.key,
-                field.computed,
                 field.span,
                 field.decorators,
                 DeclKind::Value,
@@ -815,7 +808,7 @@ impl<'s> Walk<'_, 's> {
             for decorator in field.decorators {
                 walk.visit_decorator(decorator);
             }
-            walk.key_code(field.key, field.computed);
+            walk.key_code(field.key);
             if let Some(annotation) = field.annotation {
                 walk.visit_ts_type_annotation(annotation);
             }
@@ -853,8 +846,8 @@ impl<'s> Walk<'_, 's> {
     fn signature(&mut self, signature: &TSSignature<'_>, declares: bool) {
         match signature {
             TSSignature::TSPropertySignature(it) => {
-                self.key_code(&it.key, it.computed);
-                let decl = self.signature_decl(&it.key, it.computed, it.span, DeclKind::Value, declares);
+                self.key_code(&it.key);
+                let decl = self.signature_decl(&it.key, it.span, DeclKind::Value, declares);
                 self.within(decl, Holder::Leaf, |walk| {
                     if let Some(annotation) = &it.type_annotation {
                         walk.visit_ts_type_annotation(annotation);
@@ -862,8 +855,8 @@ impl<'s> Walk<'_, 's> {
                 });
             }
             TSSignature::TSMethodSignature(it) => {
-                self.key_code(&it.key, it.computed);
-                let decl = self.signature_decl(&it.key, it.computed, it.span, DeclKind::Function, declares);
+                self.key_code(&it.key);
+                let decl = self.signature_decl(&it.key, it.span, DeclKind::Function, declares);
                 self.within(decl, Holder::Leaf, |walk| {
                     walk.bindings.push(true);
                     js::walk_signature(
@@ -893,7 +886,6 @@ impl<'s> Walk<'_, 's> {
     fn signature_decl(
         &self,
         key: &PropertyKey<'_>,
-        computed: bool,
         span: Span,
         kind: DeclKind,
         declares: bool,
@@ -901,7 +893,7 @@ impl<'s> Walk<'_, 's> {
         if !declares || self.is_local() {
             return None;
         }
-        let (name, text) = self.key_name(key, computed)?;
+        let (name, text) = self.key_name(key)?;
         let header = self.header(&[(span.start, span.end)], &[], 0);
         Some(Decl {
             span,
@@ -1400,8 +1392,8 @@ impl<'a> Visit<'a> for Walk<'_, '_> {
     /// An object literal's member declares nothing; a method's value is a function
     fn visit_object_property(&mut self, it: &ObjectProperty<'a>) {
         if it.method || it.kind != PropertyKind::Init {
-            self.key_code(&it.key, it.computed);
-        } else if it.computed {
+            self.key_code(&it.key);
+        } else if it.key.is_computed() {
             self.visit_property_key(&it.key);
         }
         self.visit_expression(&it.value);
