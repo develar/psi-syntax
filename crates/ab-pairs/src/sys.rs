@@ -495,7 +495,17 @@ pub fn run_within(cmd: &mut Command, timeout: Duration) -> Result<Run> {
         }
         std::thread::sleep(Duration::from_millis(2));
     };
-    Ok(p.finish(status.code().unwrap_or(-1)))
+    Ok(p.finish(exit_code(status)))
+}
+
+/// The exit code of a child as a shell gives it: its own, or 128 and the signal that ended it (a crash, a kill),
+/// as `run_measured` reads it from `wait4`.
+fn exit_code(status: std::process::ExitStatus) -> i32 {
+    #[cfg(unix)]
+    if let Some(signal) = std::os::unix::process::ExitStatusExt::signal(&status) {
+        return 128 + signal;
+    }
+    status.code().unwrap_or(-1)
 }
 
 /// A child `run_within` killed at its timeout: a caller that reports it as a cell (`>300`) tells it from other errors.
