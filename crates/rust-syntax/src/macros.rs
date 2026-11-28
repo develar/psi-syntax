@@ -198,17 +198,20 @@ fn verbatim_as(call: &ast::MacroCall, origin: Origin<'_>, entry: TopEntryPoint) 
 fn statements(tt: ra_ap_tt::TopSubtree) -> ra_ap_tt::TopSubtree {
     use ra_ap_tt::{Leaf, Punct, TokenTree};
     let mut commas: Vec<(usize, Punct)> = Vec::new();
+    // For each bracket open around the token, the tokens of it still to come: a subtree's `len` counts every token
+    // after it that it holds, those of the brackets inside it too, so each token is one of every open bracket's.
     let mut nested: Vec<usize> = Vec::new();
     for (i, t) in tt.token_trees().iter_flat_tokens().enumerate() {
         while nested.last() == Some(&0) {
             nested.pop();
         }
-        if let Some(n) = nested.last_mut() {
+        let top = nested.is_empty();
+        for n in &mut nested {
             *n -= 1;
         }
         match t {
             TokenTree::Subtree(s) => nested.push(s.usize_len()),
-            TokenTree::Leaf(Leaf::Punct(p)) if p.char == ',' && nested.is_empty() => commas.push((i, p)),
+            TokenTree::Leaf(Leaf::Punct(p)) if p.char == ',' && top => commas.push((i, p)),
             _ => {}
         }
     }
@@ -303,5 +306,24 @@ mod tests {
         assert!(verbatim_statements(&calls[1], Origin::File(From::Input)).is_some(), "arguments read as statements");
         // `_` is an expression to the parser: a pattern input reads, and the consumer tells it by its `UNDERSCORE_EXPR`.
         assert!(verbatim_statements(&calls[2], Origin::File(From::Input)).is_some());
+    }
+
+    /// The commas between the arguments are top-level after an argument that nests brackets in brackets: a closure's
+    /// call (`all(|(i, r)| …)`, `is_none_or(|w| (w.b() as usize) < …)`) reads as the statement it is, and the arguments
+    /// after it too.
+    #[test]
+    fn an_argument_of_brackets_in_brackets_ends_at_its_comma() {
+        let src = "fn f() {\n    ensure!(s.a.last().is_none_or(|w| (w.b() as usize) < s.c.len()), \"x {}\", p.d());\n    ensure!(s.a.iter().all(|(i, r)| r.b() as usize <= i), \"x\");\n    ensure!(g(h([1, 2]), (3, [4])), k(5));\n}\n";
+        let root = crate::parse(src.as_bytes());
+        for call in root.descendants().filter_map(ast::MacroCall::cast) {
+            let stmts = verbatim_statements(&call, Origin::File(From::Input)).unwrap_or_else(|| panic!("{call}"));
+            let at_top = stmts.root().children().count();
+            assert!(at_top >= 2, "{call}: {}", stmts.root());
+        }
+        let first = root.descendants().find_map(ast::MacroCall::cast).unwrap();
+        let stmts = verbatim_statements(&first, Origin::File(From::Input)).unwrap();
+        let d = stmts.root().descendants().filter_map(ast::MethodCallExpr::cast).find(|c| c.name_ref().is_some_and(|n| n.text() == "d")).unwrap();
+        let w = stmts.written(d.name_ref().unwrap().syntax().text_range().start());
+        assert_eq!((w.from, &src[w.range]), (From::Input, "d"), "the argument after the closure's");
     }
 }
