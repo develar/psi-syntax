@@ -602,7 +602,10 @@ fn wait_with_usage(
 /// The hardware counters of one timed child: instructions retired and cycles. The two platforms count different
 /// things, so compare counts of one platform only:
 /// - macOS: the process alone, user and kernel together (XNU's `recount_usage_instructions` sums every level), so
-///   syscalls and page faults (an mmapped shard's first touch) count; its children do not.
+///   syscalls and page faults (an mmapped shard's first touch) count; its children do not. So does each preemption:
+///   about 14 000 instructions per involuntary context switch (`ru_nivcsw`; a shell loop of 10⁵ steps, 20 runs at
+///   load 88: correlation 0.99, 5 to 1 745 switches), so a loaded host adds a few percent to a run's count
+///   (docs/pitfalls/a-process-s-instruction-count-on-macos.md).
 /// - Linux: user space alone (`exclude_kernel`), the process and its children (`inherit`).
 ///
 /// macOS keeps the `rusage_info` of an exited process until it is reaped: `waitid(WNOWAIT)` waits for the exit
@@ -1083,8 +1086,10 @@ mod tests {
     }
 
     /// A shell loop of 10⁵ iterations retires about ten times the instructions of one of 10⁴ (each over the shell's
-    /// start, a loop of none), the same within 1 % run to run; instructions and cycles come together or not at all,
-    /// and macOS always has them.
+    /// start, a loop of none); instructions and cycles come together or not at all, and macOS always has them. No
+    /// bound on the spread from run to run: macOS counts the kernel's instructions of the process (`counters`), each
+    /// preemption among them, and a loaded host preempts more
+    /// (docs/pitfalls/a-process-s-instruction-count-on-macos.md).
     #[test]
     fn a_child_reports_its_instructions_and_cycles() {
         let counted = |n: u32| {
@@ -1103,12 +1108,61 @@ mod tests {
         let large: Vec<f64> = (0..3).map(|_| counted(100_000).unwrap().0 - start).collect();
         let ratio = crate::stats::median(&large) / crate::stats::median(&small);
         assert!((9.0..11.0).contains(&ratio), "{ratio}: {small:?} {large:?}");
-        let spread = |v: &[f64]| {
-            (v.iter().copied().fold(f64::MIN, f64::max) - v.iter().copied().fold(f64::MAX, f64::min))
-                / crate::stats::median(v)
-        };
-        assert!(spread(&large) < 0.01, "{large:?}");
         assert!(counted(100_000).unwrap().1 > 0);
+    }
+
+    /// macOS: a child's count is its own, read once it exited. The child (`counts_itself`) reads its own count as the
+    /// last thing it does: the count read after a loop of 10⁸ steps holds that, and so does the count after a loop of
+    /// 10⁷ steps run next, which stays below the first child's own. A read during a run gives less than the child's
+    /// own; a read of a longer-lived process (this one) only grows from the first read to the second.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_child_count_holds_what_the_child_counted_of_itself() {
+        let exe = std::env::current_exe().unwrap();
+        let counted = |steps: u64| {
+            let mut child = Command::new(&exe);
+            child.args(["--exact", "sys::tests::counts_itself", "--ignored", "--nocapture"]);
+            let run = run_timed(child.env(COUNTED_STEPS, steps.to_string())).unwrap();
+            let own: u64 = run
+                .text()
+                .lines()
+                .find_map(|l| l.strip_prefix("own instructions "))
+                .and_then(|n| n.trim().parse().ok())
+                .unwrap_or_else(|| panic!("{}", run.text()));
+            assert!(run.instructions.unwrap() >= own, "{run:?} against its own {own}");
+            (run.instructions.unwrap(), own)
+        };
+        let (_, own_large) = counted(100_000_000);
+        let (small, _) = counted(10_000_000);
+        assert!(small < own_large, "the second child's {small} against the first child's own {own_large}");
+    }
+
+    /// The steps of `counts_itself`'s loop.
+    #[cfg(target_os = "macos")]
+    const COUNTED_STEPS: &str = "AB_PAIRS_COUNTED_STEPS";
+
+    /// The child of `a_child_count_holds_what_the_child_counted_of_itself`: a loop of `COUNTED_STEPS` steps (10⁷
+    /// alone), then the instructions its process retired so far, on stdout.
+    #[cfg(target_os = "macos")]
+    #[test]
+    #[ignore = "the child of a_child_count_holds_what_the_child_counted_of_itself"]
+    fn counts_itself() {
+        let steps: u64 = std::env::var(COUNTED_STEPS).ok().and_then(|s| s.parse().ok()).unwrap_or(10_000_000);
+        let mut x = 0u64;
+        for i in 0..steps {
+            x = std::hint::black_box(x.wrapping_add(i));
+        }
+        // SAFETY: a zeroed rusage_info_v4 is valid; proc_pid_rusage writes one of its flavor into it.
+        let mut ri: libc::rusage_info_v4 = unsafe { std::mem::zeroed() };
+        let r = unsafe {
+            libc::proc_pid_rusage(
+                std::process::id() as libc::pid_t,
+                libc::RUSAGE_INFO_V4,
+                (&mut ri as *mut libc::rusage_info_v4).cast(),
+            )
+        };
+        assert_eq!(r, 0);
+        println!("own instructions {}", ri.ri_instructions);
     }
 
     /// The host's busy time counts the child (a CPU-bound child's run is at least its own CPU, to a tick per core) and
