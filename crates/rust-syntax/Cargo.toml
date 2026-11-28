@@ -3,7 +3,7 @@ name = "rust-syntax"
 description = "Rust read by rust-analyzer's parser: the parse every consumer of psi-syntax shares (decision 2026-11-08-rust-and-js-parse-entries)"
 version = "0.1.0"
 edition = "2024"
-# ra_ap_syntax 0.0.363 needs 1.98, above the 1.90 of the ports
+# ra_ap_syntax 0.0.364 needs 1.98, above the 1.90 of the ports
 rust-version = "1.98"
 license = "Apache-2.0"
 repository = "https://github.com/JetBrains/accio"
@@ -16,8 +16,8 @@ psi-builder = { path = "../psi-builder" }
 # `unicode-ident =1.0.27` and `unicode-properties =0.1.5` themselves. `ra_ap_parser`, `rowan` and `ra-ap-rustc_lexer`
 # are the ones `ra_ap_syntax` wraps (its exact versions; the lexer the newest of the `^0.180` it asks for): `build`
 # makes the tree a `Parse` would drop on a thread of its own; `ra-ap-rustc_lexer` bounds the depth (`nesting`).
-ra_ap_syntax = "=0.0.363"
-ra_ap_parser = "=0.0.363"
+ra_ap_syntax = "=0.0.364"
+ra_ap_parser = "=0.0.364"
 ra-ap-rustc_lexer = "=0.180.0"
 rowan = "=0.18.0-alpha.2"
 # The version ra_ap_syntax pins and ra-ap-rustc_lexer builds with (it asks for `^0.1.4`). A consumer's lockfile is
@@ -27,12 +27,12 @@ unicode-properties = { version = "=0.1.5", default-features = false, features = 
 # they read and write with the spans that say where each token came from, and the bridge between a tree and a token
 # tree, at the version of the parser above. The matcher asks for a salsa database it reads nothing of; `macros` is
 # behind a feature, so a consumer that reads no macro (Branch Deck) builds none of it.
-ra_ap_mbe = { version = "=0.0.363", optional = true }
-ra_ap_syntax-bridge = { version = "=0.0.363", optional = true }
-ra_ap_span = { version = "=0.0.363", optional = true }
-ra_ap_tt = { version = "=0.0.363", optional = true }
-ra_ap_intern = { version = "=0.0.363", optional = true }
-salsa = { version = "0.28.5", default-features = false, optional = true }
+ra_ap_mbe = { version = "=0.0.364", optional = true }
+ra_ap_syntax-bridge = { version = "=0.0.364", optional = true }
+ra_ap_span = { version = "=0.0.364", optional = true }
+ra_ap_tt = { version = "=0.0.364", optional = true }
+ra_ap_intern = { version = "=0.0.364", optional = true }
+salsa = { version = "0.28.6", default-features = false, optional = true }
 # `visibility::Visibility` in a record or a summary (`serde`): accio's `use` records, the summaries of code-symbols
 serde = { version = "1.0.228", features = ["derive"], optional = true }
 
