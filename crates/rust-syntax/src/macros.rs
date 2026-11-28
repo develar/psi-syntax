@@ -110,6 +110,16 @@ pub enum Refused {
 
 /// The expansion of a call `call` of `rules`, its input written where `origin` says; at most `budget` tokens.
 pub fn expand(rules: &Rules, call: &ast::MacroCall, origin: Origin<'_>, budget: usize) -> Result<Expansion, Refused> {
+    expand_as(rules, call, origin, budget, TopEntryPoint::MacroItems)
+}
+
+/// `expand` of a call in a statement's or an expression's position (`all_the!(h);` in a body), its expansion parsed as
+/// statements: what a call there writes.
+pub fn expand_statements(rules: &Rules, call: &ast::MacroCall, origin: Origin<'_>, budget: usize) -> Result<Expansion, Refused> {
+    expand_as(rules, call, origin, budget, TopEntryPoint::MacroStmts)
+}
+
+fn expand_as(rules: &Rules, call: &ast::MacroCall, origin: Origin<'_>, budget: usize, entry: TopEntryPoint) -> Result<Expansion, Refused> {
     let (input, call_site) = input(call, origin).ok_or(Refused::NoMatch)?;
     let db = salsa::DatabaseImpl::default();
     let result = rules.0.expand(&db, &input, |_| (), ra_ap_mbe::MacroCallStyle::FnLike, call_site);
@@ -121,7 +131,7 @@ pub fn expand(rules: &Rules, call: &ast::MacroCall, origin: Origin<'_>, budget: 
     if tokens > budget {
         return Err(Refused::TooLarge);
     }
-    let (root, spans) = items(&out).ok_or(Refused::TooDeep)?;
+    let (root, spans) = parsed_as(&out, entry).ok_or(Refused::TooDeep)?;
     if root.children().next().is_none() && root.descendants_with_tokens().any(|e| e.kind() == ra_ap_syntax::SyntaxKind::ERROR) {
         return Err(Refused::NoMatch);
     }
@@ -145,12 +155,6 @@ fn input(call: &ast::MacroCall, origin: Origin<'_>) -> Option<(ra_ap_tt::TopSubt
 /// (`ParseNodeDropper`), whose recursion takes a frame of a few dozen bytes per level of the tree, and `levels` never
 /// undercounts the tree's depth. A file this deep is generated; real macros nest a few levels.
 pub const EXPANSION_LEVELS: usize = 4096;
-
-/// The tree of the items a token tree writes and the span of each of its tokens, parsed where the stack holds the
-/// parse (`nesting::run`, as a file is); None past `EXPANSION_LEVELS`.
-fn items(tt: &ra_ap_tt::TopSubtree) -> Option<(SyntaxNode, SpanMap)> {
-    parsed_as(tt, TopEntryPoint::MacroItems)
-}
 
 /// The tree a token tree parses to at `entry` (items, statements) and the span of each of its tokens, parsed where the
 /// stack holds the parse; None past `EXPANSION_LEVELS`.
