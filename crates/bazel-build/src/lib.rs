@@ -47,8 +47,9 @@ pub struct Target {
     /// module of the generator's section that holds its call (`Section::module`: ``### auto-generated section `build
     /// <module>` start``), which the generator writes for a test library that has no `module_name`.
     pub module_name: Option<String>,
-    /// The first label it computes (`Label(x)`, a joined or formatted label), which no literal names: its labels
-    /// may be more.
+    /// The first label it computes (`Label(x)`, a joined or formatted label) or writes to no attribute it names (an
+    /// unpacked `**kwargs`, a positional label of a macro), which no attribute of `labels` holds: its labels may be
+    /// more.
     pub unknown: Option<String>,
     /// The labels its attributes write, by attribute in the order of its arguments, each (attribute, label) once.
     pub labels: Vec<Dep>,
@@ -93,7 +94,23 @@ pub fn declared(file: &File) -> BuildFile {
             env_keys: c.kw("env").map(|env| env_keys(env, file)).unwrap_or_default(),
         };
         for a in &c.args {
-            let Some(attr) = a.name.as_deref().filter(|n| !not_a_dependency(n) && !n.starts_with('*')) else {
+            // An unpacked argument (`**COMMON`, `*ARGS`) writes attributes the call does not name, and a positional one
+            // that writes a label (`air_module("//rust")`) writes it to a parameter the macro names: the reader cannot
+            // say which attribute a label is, so the target's labels may be more than it keeps (`unknown`).
+            let unattributed = match a.name.as_deref() {
+                Some(n) if n.starts_with('*') => Some("an unpacked argument"),
+                None => {
+                    let mut seen = Written::at(c.line);
+                    collect(&a.value, file, &loads, &mut seen, &mut HashSet::new());
+                    (!seen.labels.is_empty() || seen.building.is_some()).then_some("a positional label")
+                }
+                Some(_) => None,
+            };
+            if let Some(what) = unattributed {
+                t.unknown = t.unknown.take().or_else(|| Some(format!("{what} at line {}", c.line)));
+                continue;
+            }
+            let Some(attr) = a.name.as_deref().filter(|n| !not_a_dependency(n)) else {
                 continue;
             };
             let mut seen = Written::at(c.line);

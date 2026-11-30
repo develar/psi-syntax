@@ -110,6 +110,17 @@ fn computed_and_loaded_values() {
     assert_eq!(f.targets[1].unknown.as_deref(), Some("a label formatted at line 4"));
 }
 
+/// An unpacked argument and a positional label write labels to no attribute the call names: the target's unknown,
+/// its named attributes kept; a positional string that is no label writes none.
+#[test]
+fn unattributed_labels_are_unknown() {
+    let f = read(b"COMMON = {\"deps\": [\"//rust\"]}\njvm_library(name = \"air\", srcs = [\"A.kt\"], **COMMON)\nair_module(\"//rust\", \"//other\")\nm(\"plain\", deps = [\"//a\"])\n");
+    assert_eq!(f.targets[0].unknown.as_deref(), Some("an unpacked argument at line 2"));
+    assert_eq!(f.targets[1].unknown.as_deref(), Some("a positional label at line 3"));
+    assert_eq!(f.targets[2].unknown, None);
+    assert_eq!(labels(&f.targets[2]), [("deps", "//a")]);
+}
+
 /// A variable appended to, a `select`, a variable used twice and one that refers to itself.
 #[test]
 fn variables_are_read_in_their_place() {
