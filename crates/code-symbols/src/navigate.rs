@@ -331,6 +331,8 @@ pub fn reference_at(grammar: Grammar, text: &str, position: Position) -> Option<
         }
         #[cfg(feature = "rust")]
         Grammar::Rust => crate::rust::navigate::reference_at(text, position),
+        // Python is highlighted, not navigated (`has_navigation`)
+        Grammar::Python | Grammar::PythonStub => None,
         #[cfg(not(all(
             feature = "kotlin",
             feature = "java",
@@ -678,6 +680,8 @@ fn with_names<R: Send>(grammar: Grammar, text: &str, read: impl FnOnce(&dyn Name
         }
         #[cfg(feature = "rust")]
         Grammar::Rust => crate::rust::navigate::with_names(text, read),
+        // Python is highlighted, not navigated (`has_navigation`)
+        Grammar::Python | Grammar::PythonStub => None,
         #[cfg(not(all(
             feature = "kotlin",
             feature = "java",
@@ -723,8 +727,17 @@ pub const fn resolution_work(grammar: Grammar, tokens: usize) -> u64 {
         | Grammar::Rust
         | Grammar::TypeScript
         | Grammar::Tsx
-        | Grammar::JavaScript => tokens / 8,
+        | Grammar::JavaScript
+        | Grammar::Python
+        | Grammar::PythonStub => tokens / 8,
     }
+}
+
+/// Whether `reference_at`, `names_at` and `usages_at` read texts of `grammar`: every grammar but Python, whose names
+/// this crate highlights and does not navigate. A reader with a rule of its own for a file of no navigation asks it
+/// before it asks those
+pub const fn has_navigation(grammar: Grammar) -> bool {
+    !matches!(grammar, Grammar::Python | Grammar::PythonStub)
 }
 
 /// The usages of the name at `position`: those of its declaration for a local, else those of every name of that text that

@@ -53,6 +53,8 @@ mod psi_navigate;
 mod psi_tree;
 #[cfg(any(feature = "java", feature = "csharp"))]
 mod psi_walk;
+#[cfg(feature = "python")]
+mod python;
 #[cfg(feature = "rust")]
 mod rust;
 #[cfg(feature = "starlark")]

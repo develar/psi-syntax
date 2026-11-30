@@ -1,0 +1,73 @@
+  1: """Shapes and their areas."""
+     docComment "\"\"\"Shapes and their areas.\"\"\""
+  2: 
+  3: import functools
+     keyword "import"
+  4: from dataclasses import dataclass
+     keyword "from" · keyword "import"
+  5: 
+  6: PI = 3.14159  # close enough
+     number "3.14159" · comment "# close enough"
+  7: 
+  8: 
+  9: @dataclass(frozen=True)
+     annotation "@dataclass" · namedArgument "frozen" · keyword "True"
+ 10: class Circle:
+     keyword "class"
+ 11:     """A circle."""
+     docComment "\"\"\"A circle.\"\"\""
+ 12: 
+ 13:     radius: float
+     predefinedSymbol "float"
+ 14:     __slots__ = ("radius",)
+     predefinedSymbol "__slots__" · string "\"radius\""
+ 15: 
+ 16:     def __init__(self, radius: float = 1.0) -> None:
+     keyword "def" · predefinedSymbol "__init__" · selfValue "self" · parameter "radius" · predefinedSymbol "float" · number "1.0" · keyword "None"
+ 17:         self.radius = radius
+     selfValue "self" · parameter "radius"
+ 18: 
+ 19:     @staticmethod
+     annotation "@staticmethod"
+ 20:     def unit(scale=2):
+     keyword "def" · functionDeclaration "unit" · parameter "scale" · number "2"
+ 21:         return Circle(radius=scale)
+     keyword "return" · namedArgument "radius" · parameter "scale"
+ 22: 
+ 23:     @property
+     annotation "@property"
+ 24:     def area(self):
+     keyword "def" · functionDeclaration "area" · selfValue "self"
+ 25:         return PI * self.radius ** 2
+     keyword "return" · selfValue "self" · number "2"
+ 26: 
+ 27: 
+ 28: def describe(shape, *names, **options):
+     keyword "def" · functionDeclaration "describe" · parameter "shape" · parameter "*names" · parameter "**options"
+ 29:     match shape:
+     keyword "match" · parameter "shape"
+ 30:         case Circle(radius=r) if r > 0:
+     keyword "case" · localVariable "r" · keyword "if" · localVariable "r" · number "0"
+ 31:             label = f"circle {r!r:>8} {len(names)=}"
+     localVariable "label" · string "f\"circle " · escape "{" · localVariable "r" · escape "!r:" · string ">8" · escape "}" · string " " · escape "{" · predefinedSymbol "len" · parameter "names" · escape "}" · string "\""
+ 32:         case _:
+     keyword "case"
+ 33:             label = "unknown\t{shape}"
+     localVariable "label" · string "\"unknown" · escape "\\t" · string "{shape}\""
+ 34:     total = sum(x for x in options.values())
+     localVariable "total" · predefinedSymbol "sum" · localVariable "x" · keyword "for" · localVariable "x" · keyword "in" · parameter "options"
+ 35:     print(label, b"\x00\u0041", r"\d+", total, sep="\n")
+     predefinedSymbol "print" · localVariable "label" · string "b\"" · escape "\\x00" · string "\\u0041\"" · string "r\"\\d+\"" · localVariable "total" · namedArgument "sep" · string "\"" · escape "\\n" · string "\""
+ 36:     return lambda extra=1: extra + total
+     keyword "return" · keyword "lambda" · parameter "extra" · number "1" · parameter "extra" · localVariable "total"
+ 37: 
+ 38: 
+ 39: @functools.wraps(describe)
+     annotation "@functools.wraps"
+ 40: def wrapper(type, match=None):
+     keyword "def" · functionDeclaration "wrapper" · parameter "type" · parameter "match" · keyword "None"
+ 41:     type = 1
+     parameter "type" · number "1"
+ 42:     return type, match
+     keyword "return" · parameter "type" · parameter "match"
+ 43: 

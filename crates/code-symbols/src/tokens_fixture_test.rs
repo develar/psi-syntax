@@ -34,7 +34,8 @@ fn every_fixture_formatted_again_has_the_same_tokens() {
     let (mut checked, mut lines, mut failed) = (0, 0, Vec::new());
     for path in files {
         let name = path.strip_prefix(&root).unwrap().to_string_lossy().into_owned();
-        let Some(grammar) = code_tokens::grammar_of(&name) else { continue };
+        // a Python fixture is highlighted, it has no tokens (`Grammar::has_tokens`)
+        let Some(grammar) = code_tokens::grammar_of(&name).filter(|it| it.has_tokens()) else { continue };
         let text = std::fs::read_to_string(&path).unwrap();
         match code_tokens::checks::check(grammar, &name, &text) {
             Ok(Some(found)) => {

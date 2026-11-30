@@ -14,7 +14,7 @@
 //! without its `.git`, `node_modules`, `target`, `build` and `out`.
 
 use code_tokens::checks;
-use code_tokens::grammar_of;
+use code_tokens::{Grammar, grammar_of};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -43,7 +43,7 @@ fn walk(path: &Path, out: &mut Vec<PathBuf>) {
         for entry in entries {
             walk(&entry, out);
         }
-    } else if path.to_str().is_some_and(|it| grammar_of(it).is_some()) {
+    } else if path.to_str().is_some_and(|it| grammar_of(it).is_some_and(Grammar::has_tokens)) {
         out.push(path.to_path_buf());
     }
 }

@@ -16,6 +16,8 @@ csharp-syntax = { path = "../csharp-syntax", optional = true }
 java-syntax = { path = "../java-syntax", optional = true }
 js-syntax = { path = "../js-syntax", optional = true }
 kotlin-syntax = { path = "../kotlin-syntax", optional = true }
+# ruff's parser of Python and its stubs: `code-symbols` reads a Python file by its dialect (`python::dialect_of_grammar`)
+python-syntax = { path = "../python-syntax", optional = true }
 psi-builder = { path = "../psi-builder" }
 rust-syntax = { path = "../rust-syntax", optional = true }
 starlark-syntax = { path = "../starlark-syntax", optional = true }
@@ -24,13 +26,14 @@ starlark-syntax = { path = "../starlark-syntax", optional = true }
 pretty_assertions = "1.4.1"
 
 [features]
-default = ["kotlin", "java", "csharp", "starlark", "rust", "typescript"]
+default = ["kotlin", "java", "csharp", "starlark", "rust", "typescript", "python"]
 kotlin = ["dep:kotlin-syntax"]
 java = ["dep:java-syntax"]
 csharp = ["dep:csharp-syntax"]
 starlark = ["dep:starlark-syntax"]
 rust = ["dep:rust-syntax"]
 typescript = ["dep:js-syntax"]
+python = ["dep:python-syntax"]
 
 # Branch Deck's lints, which the code was written to and its `#[expect]`s name (decision
 # 2026-11-13-diff-marks-in-psi-syntax): pedantic and nursery, the restriction lints that catch defects, the allows

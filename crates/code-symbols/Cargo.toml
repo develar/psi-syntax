@@ -1,6 +1,6 @@
 [package]
 name = "code-symbols"
-description = "Declarations, imports and references of one source file, its highlighting and navigation, on psi-syntax (Kotlin, Java, C#, Starlark, Rust, TypeScript)"
+description = "Declarations, imports and references of one source file, its highlighting and navigation, on psi-syntax (Kotlin, Java, C#, Starlark, Rust, TypeScript; Python highlighted)"
 version = "0.1.0"
 edition = "2024"
 # code-tokens' 1.98
@@ -24,6 +24,9 @@ kotlin-syntax = { path = "../kotlin-syntax", optional = true }
 code-tokens = { path = "../code-tokens", default-features = false }
 psi-builder = { path = "../psi-builder" }
 rust-syntax = { path = "../rust-syntax", optional = true }
+# ruff's parser of Python and its typed tree, the parse accio's extraction reads Python with; the `ruff_*` crates are named
+# only through its re-exports. Read for the highlighting alone
+python-syntax = { path = "../python-syntax", optional = true }
 starlark-syntax = { path = "../starlark-syntax", optional = true }
 # the bindings of the names that the renames of a diff ask (`marks_bindings`: `diff_marks::bindings::Bindings`) and the
 # marks of a diff as words (`marks_text`), of the diff of `line-diff`: the feature `marks`
@@ -39,13 +42,14 @@ pretty_assertions = "1.4.1"
 serde_json = "1.0.145"
 
 [features]
-default = ["kotlin", "java", "csharp", "starlark", "rust", "typescript"]
+default = ["kotlin", "java", "csharp", "starlark", "rust", "typescript", "python"]
 kotlin = ["dep:kotlin-syntax", "code-tokens/kotlin"]
 java = ["dep:java-syntax", "code-tokens/java"]
 csharp = ["dep:csharp-syntax", "code-tokens/csharp"]
 starlark = ["dep:starlark-syntax", "code-tokens/starlark"]
 rust = ["dep:rust-syntax", "code-tokens/rust"]
 typescript = ["dep:js-syntax", "code-tokens/typescript"]
+python = ["dep:python-syntax", "code-tokens/python"]
 # the bindings of the names for the marks of a diff (`marks_bindings`) and the marks as words (`marks_text`)
 marks = ["dep:diff-marks", "dep:line-diff"]
 

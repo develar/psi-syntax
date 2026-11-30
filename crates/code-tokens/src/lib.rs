@@ -59,8 +59,10 @@
 //!   `MAX_BYTES`; one nested deeper than its parser reads (psi-syntax's error "Code is too deeply nested" and Roslyn's
 //!   "insufficient stack", whose rest is the lexer's tokens or one token; rust-analyzer's and oxc's stack); a script
 //!   file oxc read only after a recovery, whose blanked regions have no tokens; a text whose tokens are not what
-//!   `build::Builder` asks of them (a C# text whose tree dropped a token or cut a character in two). Any other
-//!   syntax error is in the tokens, so two texts with the same tokens are broken alike.
+//!   `build::Builder` asks of them (a C# text whose tree dropped a token or cut a character in two); a text of
+//!   Python, whose grammar the highlighting of `code-symbols` reads and no walk here makes tokens of yet
+//!   (`Grammar::has_tokens`). Any other syntax error is in the tokens, so two texts with the same tokens are broken
+//!   alike.
 //!
 //! A pure function of the text, like the highlighting, with its own parse. `Tokens` holds no text and no tree, so a
 //! reader keeps it per blob and grammar (`tokens_version` for a stored one).
@@ -72,7 +74,8 @@
         feature = "csharp",
         feature = "starlark",
         feature = "rust",
-        feature = "typescript"
+        feature = "typescript",
+        feature = "python"
     )),
     expect(dead_code, unused_imports, reason = "a build without every grammar leaves the rules only the others use")
 )]
@@ -89,6 +92,8 @@ pub mod js;
 pub mod kotlin;
 #[cfg(any(feature = "kotlin", feature = "java", feature = "csharp", feature = "starlark"))]
 mod psi;
+#[cfg(feature = "python")]
+pub mod python;
 #[cfg(feature = "rust")]
 pub mod rust;
 #[cfg(feature = "starlark")]
@@ -412,6 +417,8 @@ pub fn tokens(grammar: Grammar, text: &str) -> Option<Tokens> {
         Grammar::Rust => rust::tokens(text),
         #[cfg(feature = "typescript")]
         Grammar::TypeScript | Grammar::Tsx | Grammar::JavaScript => js::tokens(js::dialect_of_grammar(grammar), text),
+        // no walk makes the tokens of Python yet (`Grammar::has_tokens`)
+        Grammar::Python | Grammar::PythonStub => None,
         #[cfg(not(all(
             feature = "kotlin",
             feature = "java",
@@ -424,11 +431,12 @@ pub fn tokens(grammar: Grammar, text: &str) -> Option<Tokens> {
     }
 }
 
-/// A stable hash of the rules of the tokens (`RULES_VERSION`), the grammars of this build and `parsers`, the revision
+/// A stable hash of the rules of the tokens (`RULES_VERSION`), the grammars of this build that have tokens and `parsers`, the revision
 /// of the parsers it reads them with (the revision of psi-syntax its consumer builds with): stored tokens, and what was
 /// derived from them, are valid only for the same value. FNV-1a, so it is the same across runs and compilers
 pub fn tokens_version(parsers: &str) -> u32 {
-    let grammars = Grammar::ALL.into_iter().filter(|it| it.is_enabled()).map(Grammar::id);
+    // a grammar without tokens changes no stored token
+    let grammars = Grammar::ALL.into_iter().filter(|it| it.is_enabled() && it.has_tokens()).map(Grammar::id);
     let bytes = RULES_VERSION.to_le_bytes().into_iter().chain(grammars).chain(parsers.bytes());
     bytes.fold(0x811c_9dc5, |hash: u32, byte| (hash ^ u32::from(byte)).wrapping_mul(0x0100_0193))
 }
@@ -470,10 +478,14 @@ pub enum Grammar {
     Starlark = 7,
     /// A Starlark BUILD or MODULE.bazel file, whose top-level calls declare (a target, a module or a dependency)
     StarlarkBuild = 8,
+    /// Python: `.py`
+    Python = 10,
+    /// A Python stub: `.pyi`, which ruff parses by the rules of a stub
+    PythonStub = 11,
 }
 
 impl Grammar {
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 12] = [
         Self::Kotlin,
         Self::KotlinScript,
         Self::Java,
@@ -484,6 +496,8 @@ impl Grammar {
         Self::CSharp,
         Self::Starlark,
         Self::StarlarkBuild,
+        Self::Python,
+        Self::PythonStub,
     ];
 
     /// A stable number for compact keys
@@ -500,7 +514,15 @@ impl Grammar {
             Self::TypeScript | Self::Tsx | Self::JavaScript => cfg!(feature = "typescript"),
             Self::CSharp => cfg!(feature = "csharp"),
             Self::Starlark | Self::StarlarkBuild => cfg!(feature = "starlark"),
+            Self::Python | Self::PythonStub => cfg!(feature = "python"),
         }
+    }
+
+    /// Whether `tokens` reads texts of the grammar: every grammar but Python, which `code-symbols` highlights and no
+    /// walk here makes tokens of yet. A reader of tokens asks it before it takes a grammar (`diff_marks::pair_grammar`),
+    /// so a Python file compares as a file of no grammar does
+    pub const fn has_tokens(self) -> bool {
+        !matches!(self, Self::Python | Self::PythonStub)
     }
 }
 
@@ -522,6 +544,8 @@ pub fn grammar_of(path: &str) -> Option<Grammar> {
         "ts" | "mts" | "cts" => Grammar::TypeScript,
         "tsx" => Grammar::Tsx,
         "js" | "jsx" | "mjs" | "cjs" => Grammar::JavaScript,
+        "py" => Grammar::Python,
+        "pyi" => Grammar::PythonStub,
         _ => return None,
     };
     grammar.is_enabled().then_some(grammar)

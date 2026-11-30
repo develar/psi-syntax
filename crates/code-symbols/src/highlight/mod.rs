@@ -4,7 +4,7 @@
 //! `starlark::highlight`: one pass over the leaves of psi-syntax's tree, whose tokens are the lexer's, soft keywords
 //! included), Rust from rust-analyzer's tree (`rust::highlight`, one pass over its tokens), TypeScript, TSX and
 //! JavaScript from oxc's tokens and tree (`js::highlight`: a walk of the tree marks the names, a pass over the tokens
-//! and the comments paints them).
+//! and the comments paints them), Python from ruff's tokens and tree (`python::highlight`, the same two passes).
 //!
 //! - **One walk, painted spans**: a preorder walk gives each piece of text its style; a node with a style paints its
 //!   text, an inner node paints over it (an escape in a string, the code of a template), and a node without one takes
@@ -14,7 +14,7 @@
 //!   while it is the default foreground, as the Shiki worker sends them (`src/lib/diff/highlight/protocol.ts`).
 //! - **A style** is a `Role` in its low 6 bits and the font style above them: italic 1, bold 2, underline 4.
 //! - **Bounded**: over `MAX_BYTES` there is no highlighting, nor for a Rust or a script file nested deeper than its
-//!   parse reads; the view falls back to Shiki for the file. psi-syntax parses any
+//!   parse reads, nor for a Python file whose statements nest deeper than its walk reads; the view falls back to Shiki for the file. psi-syntax parses any
 //!   text, a construct past its nesting limit as an error element. A parse error colours what its leaves are (a
 //!   keyword, a literal), the rest stays plain; a region oxc's recovery blanked has no tokens and stays plain.
 //!
@@ -94,11 +94,14 @@ pub enum Role {
     Parameter,
     /// A function that the file exports or imports, or one it does not declare (`setTimeout`): italic in the light scheme
     GlobalFunction,
+    /// A built-in name of Python (`len`, `ValueError`) and a name of its data model (`__init__`, `x.__dict__`):
+    /// `PREDEFINED_SYMBOL`, `PyCharm`'s colour of them. Last, so that no id before it moves
+    PredefinedSymbol,
 }
 
 impl Role {
     /// The names of the view, in the order of the ids after the default foreground
-    pub const NAMES: [&'static str; 30] = [
+    pub const NAMES: [&'static str; 31] = [
         "keyword",
         "string",
         "escape",
@@ -129,6 +132,7 @@ impl Role {
         "globalVariable",
         "parameter",
         "globalFunction",
+        "predefinedSymbol",
     ];
 
     pub const fn style(self) -> u32 {
@@ -150,7 +154,7 @@ pub(crate) fn is_type_name(name: &str) -> bool {
 
 /// The highlighting of a text; `None` when it is over `MAX_BYTES`, its grammar is not in this build or it has no tree.
 /// Kotlin, Java, C# and Starlark by psi-syntax's trees (`kotlin`, `java`, `csharp`, `starlark`), TypeScript, TSX and
-/// JavaScript by oxc's (`js`), Rust by rust-analyzer's (`rust`)
+/// JavaScript by oxc's (`js`), Rust by rust-analyzer's (`rust`), Python and its stubs by ruff's (`python`)
 pub fn highlight(grammar: Grammar, text: &str) -> Option<LineRuns> {
     if text.len() > MAX_BYTES {
         return None;
@@ -174,13 +178,16 @@ pub fn highlight(grammar: Grammar, text: &str) -> Option<LineRuns> {
         Grammar::TypeScript | Grammar::Tsx | Grammar::JavaScript => {
             crate::js::highlight::highlight(code_tokens::js::dialect_of_grammar(grammar), text)
         }
+        #[cfg(feature = "python")]
+        Grammar::Python | Grammar::PythonStub => crate::python::highlight::highlight(grammar, text),
         #[cfg(not(all(
             feature = "kotlin",
             feature = "java",
             feature = "csharp",
             feature = "starlark",
             feature = "rust",
-            feature = "typescript"
+            feature = "typescript",
+            feature = "python"
         )))]
         _ => None,
     }

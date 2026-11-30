@@ -135,9 +135,10 @@ pub const fn has_proof(kind: RunKind) -> bool {
 }
 
 /// The grammar both sides of a pair are read by, from their paths (`old_path` of a rename): `None` when a side has
-/// none or the two differ. Only such a pair has runs: the tokens of two grammars prove nothing of each other
+/// none, the two differ or the grammar has no tokens (`Grammar::has_tokens`: Python, which is highlighted only). Only
+/// such a pair has runs: the tokens of two grammars prove nothing of each other
 pub fn pair_grammar(old_path: &str, new_path: &str) -> Option<Grammar> {
-    let grammar = grammar_of(new_path)?;
+    let grammar = grammar_of(new_path).filter(|it| it.has_tokens())?;
     (old_path == new_path || grammar_of(old_path) == Some(grammar)).then_some(grammar)
 }
 
@@ -572,7 +573,7 @@ fn one_starts_the_other(mut first: impl Iterator<Item = char>, mut second: impl 
 /// What starts a comment of `grammar` in a line: every comment of it starts with one of these
 const fn comment_starts(grammar: Grammar) -> &'static [&'static str] {
     match grammar {
-        Grammar::Starlark | Grammar::StarlarkBuild => &["#"],
+        Grammar::Starlark | Grammar::StarlarkBuild | Grammar::Python | Grammar::PythonStub => &["#"],
         // the HTML-like comments of a script too
         Grammar::TypeScript | Grammar::Tsx | Grammar::JavaScript => &["//", "/*", "#!", "<!--", "-->"],
         Grammar::Kotlin | Grammar::KotlinScript | Grammar::Java | Grammar::Rust => &["//", "/*", "#!"],
@@ -594,7 +595,7 @@ const fn block_comments(grammar: Grammar) -> &'static [([u8; 2], bool)] {
     const SLASH: [u8; 2] = *b"/*";
     const RAZOR: [u8; 2] = *b"@*";
     match grammar {
-        Grammar::Starlark | Grammar::StarlarkBuild => &[],
+        Grammar::Starlark | Grammar::StarlarkBuild | Grammar::Python | Grammar::PythonStub => &[],
         Grammar::Kotlin | Grammar::KotlinScript | Grammar::Rust => &[(SLASH, true)],
         Grammar::Java | Grammar::TypeScript | Grammar::Tsx | Grammar::JavaScript => &[(SLASH, false)],
         Grammar::CSharp => &[(SLASH, false), (RAZOR, false)],
