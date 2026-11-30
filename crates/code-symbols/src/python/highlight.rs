@@ -368,8 +368,15 @@ pub(super) const PREDEFINED: &[&str] = &[
 ];
 
 /// The highlighting of `text` read by `grammar` (`.py` or `.pyi`, its size within `highlight::MAX_BYTES`); `None` for
-/// a module whose statements nest deeper than `MAX_DEPTH`. Any text parses: a syntax error colours what its tokens are
+/// a module whose statements nest deeper than `MAX_DEPTH` or whose code nests deeper than
+/// `python_syntax::nesting::MAX_LEVELS`. Any text parses: a syntax error colours what its tokens are. The parse, the
+/// walk and the drop of the tree run where the stack holds their recursion (`python_syntax::nesting::run`).
 pub(crate) fn highlight(grammar: Grammar, text: &str) -> Option<LineRuns> {
+    python_syntax::nesting::run(text, || highlight_here(grammar, text)).flatten()
+}
+
+/// `highlight` on the calling thread's stack
+fn highlight_here(grammar: Grammar, text: &str) -> Option<LineRuns> {
     let parsed = code_tokens::python::parse(grammar, text);
     let mut marks = Marks::new(text);
     marks.module(&parsed.syntax().body);
@@ -490,8 +497,11 @@ fn paint_string(out: &mut Builder<'_>, start: usize, text: &str, base: u32, esca
     out.push(start + bytes.len(), base);
 }
 
+/// The longest name a `\N{…}` escape may hold: the longest Unicode character name has 88 bytes, and an alias is shorter.
+const MAX_NAME: usize = 128;
+
 /// The length of the escape at the start of `rest` (its `\\` first) as Python reads it, `None` for one it does not know
-fn escape_length(rest: &[u8], bytes: bool) -> Option<usize> {
+pub(super) fn escape_length(rest: &[u8], bytes: bool) -> Option<usize> {
     let hex = |count: usize| rest.len() >= 2 + count && rest[2..2 + count].iter().all(u8::is_ascii_hexdigit);
     match *rest.get(1)? {
         b'\n' | b'\\' | b'\'' | b'"' | b'a' | b'b' | b'f' | b'n' | b'r' | b't' | b'v' => Some(2),
@@ -501,7 +511,9 @@ fn escape_length(rest: &[u8], bytes: bool) -> Option<usize> {
         b'u' if !bytes && hex(4) => Some(6),
         b'U' if !bytes && hex(8) => Some(10),
         b'N' if !bytes && rest.get(2) == Some(&b'{') => {
-            let close = rest.iter().position(|it| matches!(it, b'}' | b'\n'))?;
+            // A name is short, so the scan stops within `MAX_NAME`: a string of unclosed `\N{` takes linear time.
+            let window = &rest[..rest.len().min(3 + MAX_NAME + 1)];
+            let close = window.iter().position(|it| matches!(it, b'}' | b'\n'))?;
             (rest[close] == b'}' && close > 3).then_some(close + 1)
         }
         _ => None,

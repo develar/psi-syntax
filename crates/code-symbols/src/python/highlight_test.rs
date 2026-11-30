@@ -3,7 +3,7 @@
 //! `builtinDecorator.py`, `expressionAsDecorator.py`, `selfHighlightingInInnerFunc.py`,
 //! `nestedParamHighlightingInInnerFunc.py`, `localVariables.py`, `matchAndCaseKeywords.py`, `docStrings.py`)
 
-use super::highlight::{BUILTINS, PREDEFINED};
+use super::highlight::{BUILTINS, PREDEFINED, escape_length};
 use crate::highlight::{COMMENT, Role, highlight};
 use code_tokens::{Grammar, grammar_of};
 use pretty_assertions::assert_eq;
@@ -249,6 +249,66 @@ fn a_long_chain_is_highlighted_and_a_too_deep_nesting_is_not() {
     deep.push_str(&" ".repeat(300));
     deep.push_str("pass\n");
     assert_eq!(highlight(Grammar::Python, &deep), None);
+}
+
+/// The highlighting of `text` on a thread with a build worker's 2 MiB of stack: a stack overflow aborts the test
+fn highlight_on_a_worker(text: String) -> Option<usize> {
+    std::thread::Builder::new()
+        .stack_size(2 << 20)
+        .spawn(move || highlight(Grammar::Python, &text).map(|it| it.line_count()))
+        .unwrap()
+        .join()
+        .unwrap()
+}
+
+/// ruff's parser recurses once a level: a file nested past what a worker's stack holds parses on a thread of its own,
+/// and a file nested past `python_syntax::nesting::MAX_LEVELS` has no highlighting, so neither overflows the stack
+#[test]
+fn a_deep_nesting_takes_no_stack_of_the_caller() {
+    let mut f_string = String::from("0");
+    for level in 0..2_000 {
+        let quote = if level % 2 == 0 { '"' } else { '\'' };
+        f_string = format!("f{quote}{{{f_string}}}{quote}");
+    }
+    for deep in [
+        format!("x = {}0{}\n", "(".repeat(20_000), ")".repeat(20_000)),
+        format!("x = {}0{}\n", "f(".repeat(20_000), ")".repeat(20_000)),
+        format!("x = {}0\n", "not ".repeat(20_000)),
+        format!("x = {}0\n", "-".repeat(20_000)),
+        format!("x = a{}\n", " ** a".repeat(20_000)),
+        format!("x = {}0\n", "a if b else ".repeat(10_000)),
+        format!("x = {f_string}\n"),
+    ] {
+        let head = deep[..12].to_string();
+        assert_eq!(highlight_on_a_worker(deep), Some(2), "{head}");
+    }
+    assert_eq!(highlight_on_a_worker(format!("x = {}0\n", "lambda: ".repeat(40_000))), None);
+}
+
+/// A `\N{` scans for its `}` within the longest name, so a string of unclosed ones takes linear time
+#[test]
+fn an_unclosed_name_escape_scans_a_bounded_window() {
+    assert_eq!(escape_length(b"\\N{BULLET}x", false), Some(10));
+    let long = format!("\\N{{{}}}", "A".repeat(1_000));
+    assert_eq!(escape_length(long.as_bytes(), false), None, "no name is 1 000 bytes long");
+    let unclosed = |count: usize| format!("x = \"{}\"\n", "\\N{".repeat(count));
+    let cost = |count: usize| {
+        let text = unclosed(count);
+        (0..3)
+            .map(|_| {
+                let started = std::time::Instant::now();
+                assert!(highlight(Grammar::Python, &text).is_some());
+                started.elapsed()
+            })
+            .min()
+            .unwrap()
+    };
+    let slack: u32 = std::env::var("PSI_SYNTAX_TIME_SCALE").ok().and_then(|it| it.parse().ok()).unwrap_or(1);
+    let (single, double) = (cost(50_000), cost(100_000));
+    assert!(
+        double < single * (3 * slack) + std::time::Duration::from_millis(20 * u64::from(slack)),
+        "{single:?} for 50 000 escapes, {double:?} for 100 000"
+    );
 }
 
 #[test]

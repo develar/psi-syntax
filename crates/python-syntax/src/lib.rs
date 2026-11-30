@@ -1,10 +1,13 @@
 //! Python read by ruff's parser, the parse each consumer of psi-syntax shares: accio's extraction reads one typed
 //! AST of one parse of one text and walks it its own way (decision 2026-11-08-rust-and-js-parse-entries of accio).
 //! What is the language's is ruff's AST; this crate holds what is not: the text the parser reads (`parse_text`), the
-//! parse that always answers a tree (`parse`), and the syntax errors as a reader prints them (`errors`).
+//! parse that always answers a tree (`parse`), the syntax errors as a reader prints them (`errors`), and the stack a
+//! parse of a deep file runs on (`nesting`).
 //!
 //! The `ruff_*` crates are re-exported, so a consumer names the AST's types through this crate and builds with its
 //! pins.
+
+pub mod nesting;
 
 pub use ruff_python_ast;
 pub use ruff_python_parser;

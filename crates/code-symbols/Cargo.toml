@@ -53,6 +53,11 @@ python = ["dep:python-syntax", "code-tokens/python"]
 # the bindings of the names for the marks of a diff (`marks_bindings`) and the marks as words (`marks_text`)
 marks = ["dep:diff-marks", "dep:line-diff"]
 
+# the check of the highlighting over a repository's Python files reads ruff's tokens
+[[example]]
+name = "highlight_check"
+required-features = ["python"]
+
 # Branch Deck's lints, which the code was written to and its `#[expect]`s name (decision
 # 2026-11-13-diff-marks-in-psi-syntax): pedantic and nursery, the restriction lints that catch defects, the allows
 # with their reasons.
