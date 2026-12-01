@@ -4,8 +4,8 @@
 //! `nestedParamHighlightingInInnerFunc.py`, `localVariables.py`, `matchAndCaseKeywords.py`, `docStrings.py`)
 
 use super::highlight::{
-    BUILTINS, DECLARATION, DECORATOR, ESCAPE, KEYWORD, LOCAL, PARAMETER, PREDEFINED, PREDEFINED_SYMBOL, SELF,
-    SPECIAL_NAME, STRING, escape_length,
+    DECLARATION, DECORATOR, ESCAPE, KEYWORD, LOCAL, PARAMETER, PREDEFINED, PREDEFINED_SYMBOL, SELF, SPECIAL_NAME,
+    STRING, escape_length, is_builtin,
 };
 use crate::highlight::{COMMENT, Role, highlight};
 use code_tokens::{Grammar, grammar_of};
@@ -129,6 +129,16 @@ fn a_builtin_is_predefined_until_the_file_rebinds_it() {
     assert_eq!(style_at(local, "id\n", 0), LOCAL, "a local named as a built-in is the local");
 }
 
+/// The built-ins are ruff's names of the newest Python: a name of 3.15 (`frozendict`) is one, `WindowsError` of one
+/// platform too; the attributes of the module `builtins` name the file's own module (`if __name__ == …`), no built-in
+#[test]
+fn the_builtins_are_ruffs_but_the_attributes_of_a_module() {
+    assert!(is_builtin("len") && is_builtin("frozendict") && is_builtin("WindowsError") && is_builtin("__import__"));
+    assert!(!is_builtin("__name__") && !is_builtin("__doc__") && !is_builtin("__spec__") && !is_builtin("__file__"));
+    let text = "if __name__ == \"__main__\":\n    print(frozendict())\n";
+    assert_eq!(styles(text, &["__name__", "print", "frozendict"]), [0, PREDEFINED_SYMBOL, PREDEFINED_SYMBOL]);
+}
+
 /// `matchAndCaseKeywords.py`: `match` and `case` are keywords where they open a statement, names elsewhere; `type` of
 /// a type alias too
 #[test]
@@ -142,7 +152,8 @@ fn a_soft_keyword_is_a_keyword_only_where_the_parser_reads_one() {
 }
 
 /// `f"{a!r:>10}"`: the braces, the conversion and the `:` of the format spec in the colour of an escape, the code
-/// inside code, `{{` and `}}` string; the same of a t-string, and of a field inside a format spec
+/// inside code, `{{` and `}}` string; the same of a t-string, and of a field inside a format spec; the spec of a value
+/// a conversion makes a string parsed (`format_spec_*` below)
 #[test]
 fn the_fields_of_an_f_string_are_coloured_apart_from_its_text() {
     let text = "def f(a, w):\n    return f\"x{{y}} {a!r:>10} {a:{w}} {len(a)=}\", t\"{a}\"\n";
@@ -164,7 +175,7 @@ fn the_fields_of_an_f_string_are_coloured_apart_from_its_text() {
             ESCAPE,
             ESCAPE,
             ESCAPE,
-            STRING,
+            ESCAPE,
             ESCAPE,
             PARAMETER,
             ESCAPE,
@@ -297,16 +308,172 @@ fn an_unclosed_name_escape_scans_a_bounded_window() {
             .min()
             .unwrap()
     };
-    let slack: u32 = std::env::var("PSI_SYNTAX_TIME_SCALE").ok().and_then(|it| it.parse().ok()).unwrap_or(1);
-    let (single, double) = (cost(50_000), cost(100_000));
-    assert!(
-        double < single * (3 * slack) + std::time::Duration::from_millis(20 * u64::from(slack)),
-        "{single:?} for 50 000 escapes, {double:?} for 100 000"
-    );
+    assert_linear(cost, "escapes");
 }
 
 #[test]
 fn the_name_tables_are_sorted() {
-    assert!(BUILTINS.is_sorted(), "BUILTINS is searched by halves");
     assert!(PREDEFINED.is_sorted(), "PREDEFINED is searched by halves");
+}
+
+const DOC: u32 = Role::DocComment.style();
+const DOC_TAG: u32 = Role::DocTag.style();
+const NUMBER: u32 = Role::Number.style();
+
+/// `PyDocStringHighlightingAnnotator`: the field tags of reST (`:param` alone, without its name or its closing `:`; a
+/// tag a letter follows is none), the roles and the directives of Sphinx's Python domain; the role `:type:` over the
+/// field tag `:type`; a line end in the source starts a directive's line, a `\n` escape does not
+#[test]
+fn a_docstring_has_its_tags() {
+    let text = "def f(x):\n    \"\"\"Sum.\n\n    :param x: see :class:`Foo`, :py:meth:`Foo.bar` and :ref:`r`\n    :paramx: none\n    :rtype: int\n    :type:`T`\n    .. py:class:: Foo\n    \\n.. class:: Bar\n    \"\"\"\n";
+    assert_eq!(
+        styles(
+            text,
+            &[
+                ":param x",
+                "param x",
+                " x:",
+                "x: see",
+                ": see",
+                ":class:",
+                "class:`",
+                "`Foo`",
+                ":py:meth:",
+                "`Foo.bar",
+                ":ref:",
+                ":paramx",
+                ":rtype",
+                ": int",
+                ":type:`",
+                ":`T",
+                "`T`",
+                "    .. py",
+                ".. py:class::",
+                "::",
+                ":: Foo",
+                " Foo\n",
+                ".. class::"
+            ]
+        ),
+        [
+            DOC_TAG, DOC_TAG, DOC, DOC, DOC, DOC_TAG, DOC_TAG, DOC, DOC_TAG, DOC, DOC, DOC, DOC_TAG, DOC, DOC_TAG,
+            DOC_TAG, DOC, DOC, DOC_TAG, DOC_TAG, DOC_TAG, DOC, DOC
+        ]
+    );
+    assert_eq!(style_at(text, "\\n", 0), ESCAPE);
+}
+
+/// A directive starts a line of a part's content: right after the quotes and the prefix too; a role of a comment is a
+/// tag, a field tag there is not
+#[test]
+fn a_tag_stands_in_the_content_of_a_part_and_in_a_comment() {
+    let text = "R\"\"\".. py:function:: f\"\"\"\n# see :func:`f`, :param x\n";
+    assert_eq!(styles(text, &["R\"", ".. py:", "f\"\"\""]), [DOC, DOC_TAG, DOC]);
+    assert_eq!(styles(text, &["# see", ":func:", "`f`", ":param"]), [COMMENT, DOC_TAG, COMMENT, COMMENT]);
+}
+
+/// `__docformat__` names the format of the docstrings: `NumPy` and `Google` in any case have no reST field tags,
+/// `epytext` (no format `PyCharm` knows) and `Plain` leave reST; the roles of Sphinx are tags in every format
+#[test]
+fn the_docformat_of_a_module_names_the_format_of_its_docstrings() {
+    let docstring = "\"\"\":param x: :class:`A`\"\"\"\n";
+    for (docformat, field_tag) in [("Google en", DOC), ("numpy", DOC), ("epytext", DOC_TAG), ("plain", DOC_TAG)] {
+        let text = format!("{docstring}if True:\n    __docformat__ = \"{docformat}\"\n");
+        assert_eq!(styles(&text, &[":param", ":class:"]), [field_tag, DOC_TAG], "{docformat}");
+    }
+    let in_a_function = format!("{docstring}def f():\n    __docformat__ = \"google\"\n");
+    assert_eq!(style_at(&in_a_function, ":param", 0), DOC_TAG, "a function's __docformat__ is no module's");
+}
+
+/// `isVariableDocString`: a string after an assignment of a module or a class has the tags of a docstring, of a
+/// function only after an attribute of the instance or when it holds `type:`; a string assigned to `__doc__` is a
+/// docstring
+#[test]
+fn a_string_after_an_assignment_has_the_tags_of_a_docstring() {
+    let text = "x = 1\n\":param a:\"\n\nclass C:\n    y = 2\n    \":param b:\"\n\n    def m(self):\n        self.z = 3\n        \":param c:\"\n        w = 4\n        \":param d:\"\n        v = 5\n        \":param e: type: int\"\n\n__doc__ = \":param f:\"\n";
+    assert_eq!(
+        styles(text, &[":param a", ":param b", ":param c", ":param d", ":param e", ":param f", "\":param f"]),
+        [DOC_TAG, DOC_TAG, DOC_TAG, STRING, DOC_TAG, DOC_TAG, DOC]
+    );
+    assert_eq!(styles(text, &["\":param a", " a:"]), [STRING, STRING], "the string stays a string");
+}
+
+/// `PyFStringFormatSpecAnnotator`: a width's and a precision's digits a number, an alignment, a sign, the flags and a
+/// type at the end an escape, a fill plain, when the value is a string or a number: here by a conversion, a literal or
+/// a call of a built-in that answers one (`PyFStringFormatSpecHighlightingTest`)
+#[test]
+fn a_format_spec_is_coloured_when_its_value_is_a_string_or_a_number() {
+    let text = "def f(a):\n    return f\"{a!r:>10} {a:>10} {len(a):05,d} {1.5:+.2f} {-1:x}\", t\"{'s':*^8s}\"\n";
+    assert_eq!(
+        styles(text, &[">10}", "10}", ">10} {len", "05,d", "5,d", ",d", "d} {1", "+.2f", ".2f", "2f", "f} {-1", "x}"]),
+        [ESCAPE, NUMBER, STRING, ESCAPE, NUMBER, ESCAPE, ESCAPE, ESCAPE, ESCAPE, NUMBER, ESCAPE, ESCAPE]
+    );
+    assert_eq!(styles(text, &["*^8s", "^8s", "8s", "s}\""]), [STRING, ESCAPE, NUMBER, ESCAPE], "a t-string's field");
+}
+
+/// No type, no spec: a name, bytes (which take no spec), a rebound built-in; each field reads the literal text of its
+/// own spec, a field nested in a spec too; a multi-byte fill and text before it
+#[test]
+fn a_format_spec_of_no_known_type_stays_a_string() {
+    let text = "def f(n, len):\n    return f\"{n:5} {b'':>10} {b''!r:>9} {len(n):6} {n:{1:03d}} {1:>{n:04d}.2f} \u{1F600}{'a':\u{e9}>7}\"\n";
+    assert_eq!(
+        styles(text, &["5}", ">10", ">9", "6}", "03d", "3d", "04d", ">{n", ".2f", "2f", "\u{e9}>", ">7", "7}"]),
+        [STRING, STRING, ESCAPE, STRING, ESCAPE, NUMBER, STRING, ESCAPE, ESCAPE, NUMBER, STRING, ESCAPE, NUMBER]
+    );
+}
+
+/// The review's cases: a width's digits after an escape stay the width's; `f.__doc__` and an annotated `__doc__` are
+/// docstrings, a second target named `__doc__` is not; `self` of an outer method is no instance of a nested function,
+/// an unpacked attribute of the method's own is; `id`, `input`, `any` answer an int, a str, a bool
+#[test]
+fn the_edges_of_spans_docstrings_and_known_values() {
+    let spec = "x = f\"{1:\\x3012d} {id(x):08x} {input():>4} {any(x):^3}\"\n";
+    assert_eq!(
+        styles(spec, &["\\x30", "12d", "2d", "d}", "08x", ">4", "^3"]),
+        [ESCAPE, NUMBER, NUMBER, ESCAPE, ESCAPE, ESCAPE, ESCAPE]
+    );
+    let doc =
+        "def f(): pass\nf.__doc__ = \":param a:\"\n__doc__: str = \":param b:\"\nother = __doc__ = \":param c:\"\n";
+    assert_eq!(styles(doc, &["\":param a", "\":param b", "\":param c", ":param c"]), [DOC, DOC, STRING, STRING]);
+    assert_eq!(style_at("(f.__doc__) = \":param d:\"\n", "\":param", 0), STRING, "a target in parentheses");
+    let method = "class C:\n    def m(self, pair):\n        def inner():\n            self.x = 1\n            \":param x:\"\n        self.a, self.b = pair\n        \":param a:\"\n";
+    assert_eq!(styles(method, &[":param x", ":param a"]), [STRING, DOC_TAG]);
+}
+
+/// `__docformat__`: its first non-empty word; a target unpacked from a tuple of values of its length
+#[test]
+fn the_docformat_is_read_from_its_first_word_and_an_unpacked_target() {
+    let docstring = "\"\"\":param x:\"\"\"\n";
+    for assignment in ["__docformat__ = \" Google en\"", "__docformat__, language = \"numpy\", \"en\""] {
+        assert_eq!(style_at(&format!("{docstring}{assignment}\n"), ":param", 0), DOC, "{assignment}");
+    }
+    assert_eq!(style_at(&format!("{docstring}__docformat__, lang = pair\n"), ":param", 0), DOC_TAG);
+    for unknown in ["__docformat__, lang = [\"Google\", \"en\"]", "a, __docformat__, b = *(), \"Google\", *x"] {
+        assert_eq!(style_at(&format!("{docstring}{unknown}\n"), ":param", 0), DOC_TAG, "{unknown}");
+    }
+    assert_eq!(style_at("\"\"\":param\u{b2} :param\u{e9}\"\"\"\n", ":param", 0), DOC_TAG, "a superscript is no digit");
+    assert_eq!(style_at("\"\"\":param\u{b2} :param\u{e9}\"\"\"\n", ":param", 1), DOC, "a letter is one");
+}
+
+/// Many tags in a string with no escape take linear time: the escapes of a token are scanned once
+#[test]
+fn many_tags_in_a_string_take_linear_time() {
+    let cost = |count: usize| {
+        let text = format!("\"\"\"{}\"\"\"\n", ":param x ".repeat(count));
+        let started = std::time::Instant::now();
+        highlight(Grammar::Python, &text).unwrap();
+        started.elapsed()
+    };
+    assert_linear(cost, "tags");
+}
+
+/// Asserts that `cost` of 100 000 pieces is within three times its cost of 50 000 (times `PSI_SYNTAX_TIME_SCALE` on a
+/// slow host)
+fn assert_linear(cost: impl Fn(usize) -> std::time::Duration, pieces: &str) {
+    let slack: u32 = std::env::var("PSI_SYNTAX_TIME_SCALE").ok().and_then(|it| it.parse().ok()).unwrap_or(1);
+    let (single, double) = (cost(50_000), cost(100_000));
+    assert!(
+        double < single * (3 * slack) + std::time::Duration::from_millis(20 * u64::from(slack)),
+        "{single:?} for 50 000 {pieces}, {double:?} for 100 000"
+    );
 }

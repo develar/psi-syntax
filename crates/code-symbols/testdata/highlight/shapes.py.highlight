@@ -49,7 +49,7 @@
  30:         case Circle(radius=r) if r > 0:
      keyword "case" · localVariable "r" · keyword "if" · localVariable "r" · number "0"
  31:             label = f"circle {r!r:>8} {len(names)=}"
-     localVariable "label" · string "f\"circle " · escape "{" · localVariable "r" · escape "!r:" · string ">8" · escape "}" · string " " · escape "{" · predefinedSymbol "len" · parameter "names" · escape "}" · string "\""
+     localVariable "label" · string "f\"circle " · escape "{" · localVariable "r" · escape "!r:>" · number "8" · escape "}" · string " " · escape "{" · predefinedSymbol "len" · parameter "names" · escape "}" · string "\""
  32:         case _:
      keyword "case"
  33:             label = "unknown\t{shape}"

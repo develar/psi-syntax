@@ -16,6 +16,8 @@ psi-builder = { path = "../psi-builder" }
 ruff_python_parser = "=0.0.22"
 ruff_python_ast = "=0.0.22"
 ruff_text_size = "=0.0.22"
+# the names of `builtins` by Python version, as ruff keeps them: the built-ins a highlighting colours
+ruff_python_stdlib = "=0.0.22"
 
 [lints.rust]
 unsafe_code = "forbid"

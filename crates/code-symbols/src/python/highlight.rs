@@ -8,21 +8,26 @@
 //!   escapes, `{{` and `}}` string; a comment.
 //! - **Declarations**: a function's name (a method of the data model, `__init__`, a special name), a class's name
 //!   plain; a decorator, its `@` and its dotted name, the arguments of its call code; a docstring, the first statement
-//!   of a module, a class or a function that is a string, a doc comment.
+//!   of a module, a class or a function that is a string, or a string assigned to `__doc__`, a doc comment, its tags
+//!   (`docstring`: reST's field tags, Sphinx's roles and directives) doc tags, as those of a string after an
+//!   assignment that `PyCharm` reads as the variable's docstring and the Sphinx roles of a comment.
 //! - **Names by their scopes** (Python's: a function's, a lambda's and a comprehension's names bind in all of it, a
 //!   class body binds nothing its methods see, a `global` or `nonlocal` name is the outer one): a parameter at its
 //!   declaration and its uses, also in a nested function; the first parameter of a method that is no `staticmethod`
 //!   (`self`, `cls`) a self value; a local of a function a local variable; a type parameter. A name the file does not
 //!   bind where it is used (a module-level binding counts from its first place on at module level, everywhere inside a
-//!   function) that is a built-in (`BUILTINS`: `len`, `ValueError`) a predefined symbol; a name of the data model
+//!   function) that is a built-in (`is_builtin`, ruff's names: `len`, `ValueError`) a predefined symbol; a name of the data model
 //!   (`PREDEFINED`) after a `.` or in a class body a special name, as `PyCharm` colours them apart. A keyword argument's name (`f(x=1)`) a named argument.
 //! - **Interpolations**: the `{` and `}` of an f-string's or a t-string's field, its conversion (`!r`) and the `:` of
 //!   its format spec in the colour of an escape, as `PyCharm`'s fragment colours fall back to it; the code inside is code.
+//!   The spec itself (`format_spec`) when the syntax says the value is a string or a number (`Marks::is_str_or_number`),
+//!   where `PyCharm` asks the value's type.
 //!
 //! One walk of the tree marks the names by the start of their token (`Marks`), one pass over the tokens in the order of
 //! the text paints them. The walk takes no stack for an expression (a chain of any length is a loop over the heap); a
 //! statement nested deeper than `MAX_DEPTH` has no highlighting.
 
+use super::{docstring, format_spec};
 use crate::highlight::lines::{Builder, LineRuns};
 use crate::highlight::{COMMENT, Role};
 use code_tokens::Grammar;
@@ -30,8 +35,9 @@ use python_syntax::ruff_python_ast::token::{Token, TokenKind};
 use python_syntax::ruff_python_ast::visitor::{self, Visitor};
 use python_syntax::ruff_python_ast::{
     self as ast, Comprehension, ConversionFlag, ExceptHandler, Expr, ExprContext, InterpolatedStringElement,
-    InterpolatedStringElements, Parameters, Pattern, Stmt, TypeParam, TypeParams,
+    InterpolatedStringElements, Parameters, Pattern, Stmt, StringFlags, TypeParam, TypeParams, UnaryOp,
 };
+use python_syntax::ruff_python_stdlib::builtins;
 use python_syntax::ruff_text_size::{Ranged, TextRange};
 use std::collections::HashMap;
 
@@ -39,6 +45,7 @@ pub(super) const KEYWORD: u32 = Role::Keyword.style();
 pub(super) const STRING: u32 = Role::String.style();
 pub(super) const ESCAPE: u32 = Role::Escape.style();
 const DOC: u32 = Role::DocComment.style();
+const DOC_TAG: u32 = Role::DocTag.style();
 pub(super) const DECLARATION: u32 = Role::FunctionDeclaration.style();
 pub(super) const DECORATOR: u32 = Role::Annotation.style();
 pub(super) const PARAMETER: u32 = Role::Parameter.style();
@@ -54,161 +61,14 @@ pub(super) const SPECIAL_NAME: u32 = Role::SpecialName.style();
 /// `psi_builder::stack::STACK`
 const MAX_DEPTH: u32 = 200;
 
-/// The names of `builtins` that a file uses without importing them, as Python 3.14 has them (`dir(builtins)` without
-/// the private ones), sorted for a binary search
-pub(super) const BUILTINS: &[&str] = &[
-    "ArithmeticError",
-    "AssertionError",
-    "AttributeError",
-    "BaseException",
-    "BaseExceptionGroup",
-    "BlockingIOError",
-    "BrokenPipeError",
-    "BufferError",
-    "BytesWarning",
-    "ChildProcessError",
-    "ConnectionAbortedError",
-    "ConnectionError",
-    "ConnectionRefusedError",
-    "ConnectionResetError",
-    "DeprecationWarning",
-    "EOFError",
-    "Ellipsis",
-    "EncodingWarning",
-    "EnvironmentError",
-    "Exception",
-    "ExceptionGroup",
-    "FileExistsError",
-    "FileNotFoundError",
-    "FloatingPointError",
-    "FutureWarning",
-    "GeneratorExit",
-    "IOError",
-    "ImportError",
-    "ImportWarning",
-    "IndentationError",
-    "IndexError",
-    "InterruptedError",
-    "IsADirectoryError",
-    "KeyError",
-    "KeyboardInterrupt",
-    "LookupError",
-    "MemoryError",
-    "ModuleNotFoundError",
-    "NameError",
-    "NotADirectoryError",
-    "NotImplemented",
-    "NotImplementedError",
-    "OSError",
-    "OverflowError",
-    "PendingDeprecationWarning",
-    "PermissionError",
-    "ProcessLookupError",
-    "PythonFinalizationError",
-    "RecursionError",
-    "ReferenceError",
-    "ResourceWarning",
-    "RuntimeError",
-    "RuntimeWarning",
-    "StopAsyncIteration",
-    "StopIteration",
-    "SyntaxError",
-    "SyntaxWarning",
-    "SystemError",
-    "SystemExit",
-    "TabError",
-    "TimeoutError",
-    "TypeError",
-    "UnboundLocalError",
-    "UnicodeDecodeError",
-    "UnicodeEncodeError",
-    "UnicodeError",
-    "UnicodeTranslateError",
-    "UnicodeWarning",
-    "UserWarning",
-    "ValueError",
-    "Warning",
-    "WindowsError",
-    "ZeroDivisionError",
-    "__build_class__",
-    "__debug__",
-    "__import__",
-    "abs",
-    "aiter",
-    "all",
-    "anext",
-    "any",
-    "ascii",
-    "bin",
-    "bool",
-    "breakpoint",
-    "bytearray",
-    "bytes",
-    "callable",
-    "chr",
-    "classmethod",
-    "compile",
-    "complex",
-    "copyright",
-    "credits",
-    "delattr",
-    "dict",
-    "dir",
-    "divmod",
-    "enumerate",
-    "eval",
-    "exec",
-    "exit",
-    "filter",
-    "float",
-    "format",
-    "frozenset",
-    "getattr",
-    "globals",
-    "hasattr",
-    "hash",
-    "help",
-    "hex",
-    "id",
-    "input",
-    "int",
-    "isinstance",
-    "issubclass",
-    "iter",
-    "len",
-    "license",
-    "list",
-    "locals",
-    "map",
-    "max",
-    "memoryview",
-    "min",
-    "next",
-    "object",
-    "oct",
-    "open",
-    "ord",
-    "pow",
-    "print",
-    "property",
-    "quit",
-    "range",
-    "repr",
-    "reversed",
-    "round",
-    "set",
-    "setattr",
-    "slice",
-    "sorted",
-    "staticmethod",
-    "str",
-    "sum",
-    "super",
-    "tuple",
-    "type",
-    "vars",
-    "zip",
-];
+/// The minor version of Python 3 whose built-ins are coloured: the newest ruff knows. A file is read without its
+/// interpreter, and a name a later version adds is coloured only where the file binds no such name.
+const PYTHON_MINOR: u8 = 15;
+
+/// The attributes of the module `builtins` that ruff counts among the built-ins (`dir(builtins)` has them): in a file
+/// they name the file's own module (`if __name__ == "__main__"`), which `PyCharm` resolves them to, so they are no
+/// built-in
+const MODULE_ATTRIBUTES: [&str; 5] = ["__doc__", "__loader__", "__name__", "__package__", "__spec__"];
 
 /// The names of the data model and the special attributes `PyCharm` colours as predefined (`PyNames.getBuiltinMethods`,
 /// `PyNames.UNDERSCORED_ATTRIBUTES`): a method's declaration, a name after a `.` or in a class body; sorted
@@ -389,9 +249,12 @@ fn highlight_here(grammar: Grammar, text: &str) -> Option<LineRuns> {
     Some(out.finish())
 }
 
-/// A name of `BUILTINS`
-fn is_builtin(name: &str) -> bool {
-    BUILTINS.binary_search(&name).is_ok()
+/// A name of the module `builtins` (`len`, `ValueError`) in `PYTHON_MINOR`, as ruff lists them
+/// (`ruff_python_stdlib::builtins`), but the module's own attributes (`MODULE_ATTRIBUTES`); and `WindowsError`, which
+/// ruff keeps as a global of one platform and typeshed's `builtins.pyi` declares under `sys.platform == "win32"`
+pub(super) fn is_builtin(name: &str) -> bool {
+    (builtins::is_python_builtin(name, PYTHON_MINOR, false) && !MODULE_ATTRIBUTES.contains(&name))
+        || name == "WindowsError"
 }
 
 /// A name of `PREDEFINED`
@@ -404,7 +267,8 @@ fn paint(out: &mut Builder<'_>, text: &str, tokens: &[Token], mut marks: Marks<'
     // stable: of two marks at one place the later one wins
     marks.styles.sort_by_key(|it| it.0);
     marks.regions.sort_unstable();
-    let (mut mark, mut region) = (0, 0);
+    let spans = merged(marks.spans);
+    let (mut mark, mut region, mut span) = (0, 0, 0);
     let mut previous_region = None;
     for token in tokens {
         let kind = token.kind();
@@ -437,6 +301,11 @@ fn paint(out: &mut Builder<'_>, text: &str, tokens: &[Token], mut marks: Marks<'
             mark += 1;
         }
         let slice = text.get(start as usize..end as usize).unwrap_or_default();
+        while spans.get(span).is_some_and(|it| it.0 < start) {
+            span += 1;
+        }
+        let inner_end = span + spans[span..].iter().take_while(|it| it.0 < end).count();
+        let inner = &spans[span..inner_end];
         match kind {
             _ if in_region.is_some() && marked.is_none() => out.push(end as usize, DECORATOR),
             TokenKind::String | TokenKind::FStringMiddle | TokenKind::TStringMiddle => {
@@ -450,10 +319,18 @@ fn paint(out: &mut Builder<'_>, text: &str, tokens: &[Token], mut marks: Marks<'
                         Escapes::Text
                     }
                 });
-                paint_string(out, start as usize, slice, base, escapes);
+                paint_string(out, start as usize, slice, base, escapes, inner);
             }
             _ if marked.is_some() => out.push(end as usize, marked.unwrap_or_default()),
-            TokenKind::Comment => out.push(end as usize, COMMENT),
+            TokenKind::Comment => {
+                let mut roles = Vec::new();
+                docstring::comment_roles(slice, start, &mut roles);
+                for (role_start, role_end) in roles {
+                    out.push(role_start as usize, COMMENT);
+                    out.push(role_end as usize, DOC_TAG);
+                }
+                out.push(end as usize, COMMENT);
+            }
             TokenKind::Int | TokenKind::Float | TokenKind::Complex => {
                 out.push(end as usize, Role::Number.style());
             }
@@ -476,26 +353,86 @@ enum Escapes {
     Text,
 }
 
-/// Paints a string token (`text` at byte `start`, its prefix and quotes included) in `base`, its escapes in theirs
-fn paint_string(out: &mut Builder<'_>, start: usize, text: &str, base: u32, escapes: Escapes) {
+/// The spans of the pieces of strings, `(start, end, style)`, in the order of the text and without overlap: of two
+/// that overlap with one style, their union (the field tag `:type` and the role `:type:`), with two, the first
+fn merged(mut spans: Vec<(u32, u32, u32)>) -> Vec<(u32, u32, u32)> {
+    spans.sort_unstable();
+    let mut out: Vec<(u32, u32, u32)> = Vec::with_capacity(spans.len());
+    for span in spans {
+        match out.last_mut() {
+            Some(last) if span.0 < last.1 => {
+                if span.2 == last.2 {
+                    last.1 = last.1.max(span.1);
+                }
+            }
+            _ => out.push(span),
+        }
+    }
+    out
+}
+
+/// Paints a string token (`text` at byte `start`, its prefix and quotes included) in `base`, its escapes and the
+/// pieces `inner` (`(start, end, style)` within the token, in order: tags, a format spec's pieces) in theirs; of an
+/// escape and a piece that overlap, the one that starts first
+fn paint_string(
+    out: &mut Builder<'_>,
+    start: usize,
+    text: &str,
+    base: u32,
+    escapes: Escapes,
+    inner: &[(u32, u32, u32)],
+) {
     let bytes = text.as_bytes();
-    let mut index = 0;
-    while escapes != Escapes::None && index < bytes.len() {
+    let (mut index, mut next_inner) = (0, 0);
+    // the next escape, scanned again only once the cursor passed its start: one scan of the token in all
+    let mut escape = next_escape(text, 0, escapes);
+    loop {
+        if escape.is_some_and(|it| it.0 < index) {
+            escape = next_escape(text, index, escapes);
+        }
+        // a piece the cursor passed is left out, one it is inside of goes on from the cursor (a width's digits after
+        // an escape)
+        while inner.get(next_inner).is_some_and(|it| (it.1 as usize) <= start + index) {
+            next_inner += 1;
+        }
+        let piece = inner
+            .get(next_inner)
+            .map(|it| ((it.0 as usize).max(start + index) - start, (it.1 as usize - start).min(bytes.len()), it.2));
+        let (from, to, style) = match (escape, piece) {
+            (Some(escape), Some(piece)) if piece.0 < escape.0 => piece,
+            (Some(escape), _) => (escape.0, escape.1, ESCAPE),
+            (None, Some(piece)) => piece,
+            (None, None) => break,
+        };
+        out.push(start + from, base);
+        out.push(start + to, style);
+        index = to;
+    }
+    out.push(start + bytes.len(), base);
+}
+
+/// The next escape of `text` from byte `from` on that Python knows, `(start, end)`; an escape Python does not know is
+/// the string's: its backslash and the character it would escape are skipped
+fn next_escape(text: &str, from: usize, escapes: Escapes) -> Option<(usize, usize)> {
+    if escapes == Escapes::None {
+        return None;
+    }
+    let bytes = text.as_bytes();
+    let mut index = from;
+    while index < bytes.len() {
         if bytes[index] != b'\\' {
             index += 1;
             continue;
         }
         let length = escape_length(&bytes[index..], escapes == Escapes::Bytes);
-        // an escape Python does not know is the string's: skip the backslash and the character it would escape
         let end = (index + length.unwrap_or(2)).min(bytes.len());
         let end = (end..=bytes.len()).find(|&it| text.is_char_boundary(it)).unwrap_or(bytes.len());
         if length.is_some() {
-            out.push(start + index, base);
-            out.push(start + end, ESCAPE);
+            return Some((index, end));
         }
         index = end;
     }
-    out.push(start + bytes.len(), base);
+    None
 }
 
 /// The longest name a `\N{…}` escape may hold: the longest Unicode character name has 88 bytes, and an alias is shorter.
@@ -560,6 +497,11 @@ struct Marks<'t> {
     styles: Vec<(u32, u32)>,
     /// The decorators, `@` to the end of their dotted name
     regions: Vec<(u32, u32)>,
+    /// The pieces of string tokens in a style of their own, `(start, end, style)`: the tags of a docstring, the pieces of
+    /// a format spec
+    spans: Vec<(u32, u32, u32)>,
+    /// The docstrings of the module are reStructuredText (`docstring::rest_format`), so their field tags are coloured
+    rest: bool,
     scopes: Vec<Scope<'t>>,
     /// The statement being walked stands in a class body, so a `def` is a method
     in_class: bool,
@@ -575,6 +517,8 @@ impl<'t> Marks<'t> {
             text,
             styles: Vec::with_capacity(text.len() / 32),
             regions: Vec::new(),
+            spans: Vec::new(),
+            rest: true,
             scopes: Vec::new(),
             in_class: false,
             depth: 0,
@@ -658,18 +602,108 @@ impl<'t> Marks<'t> {
 
     fn module(&mut self, body: &'t [Stmt]) {
         self.push(Kind::Module, body, 0);
+        self.rest = docstring::rest_format(body);
         self.docstring(body);
         self.visit_body(body);
         self.scopes.pop();
     }
 
-    /// The first statement of a module, a class or a function, when it is a string: a docstring
+    /// The first statement of a module, a class or a function, when it is a string: a docstring, with its tags
     fn docstring(&mut self, body: &[Stmt]) {
         if let Some(Stmt::Expr(statement)) = body.first()
             && let Expr::StringLiteral(string) = statement.value.as_ref()
         {
-            for part in &string.value {
-                self.mark(part.range, DOC);
+            self.doc(string);
+        }
+    }
+
+    /// A docstring: its parts a doc comment, its tags (`doc_tags`)
+    fn doc(&mut self, string: &ast::ExprStringLiteral) {
+        for part in &string.value {
+            self.mark(part.range, DOC);
+        }
+        self.doc_tags(string);
+    }
+
+    /// The tags of a docstring, or of a string that `PyCharm` reads as one (`variable_docstrings`): the field tags over
+    /// the text of the expression when the format is reST, the Sphinx markers in the content of each part
+    fn doc_tags(&mut self, string: &ast::ExprStringLiteral) {
+        let mut tags = Vec::new();
+        if self.rest {
+            docstring::field_tags(self.text_of(string.range), string.range.start().to_u32(), &mut tags);
+        }
+        for part in &string.value {
+            let content = TextRange::new(
+                part.range.start() + part.flags.opener_len(),
+                (part.range.end() - part.flags.closer_len()).max(part.range.start() + part.flags.opener_len()),
+            );
+            docstring::sphinx_tags(self.text_of(content), content.start().to_u32(), &mut tags);
+        }
+        self.spans.extend(tags.into_iter().map(|(start, end)| (start, end, DOC_TAG)));
+    }
+
+    /// The strings of `body` that `PyCharm` reads as docstrings besides a first statement
+    /// (`PyDocStringAnnotatorVisitor`): a string assigned to `__doc__` is a docstring; a string statement right after an
+    /// assignment has the tags of one (`DocStringUtil.isVariableDocString`) when it holds `type:`, when the assignment
+    /// is of a module or a class, or when it is of a function and assigns an attribute of the method's instance
+    /// (`self.x = …`)
+    fn variable_docstrings(&mut self, body: &'t [Stmt]) {
+        for (index, statement) in body.iter().enumerate() {
+            match statement {
+                // `isAssignmentTo`: the first target, a name or an attribute (`f.__doc__ = …`)
+                // (a target in parentheses is no target expression there: the statement starts before it)
+                Stmt::Assign(ast::StmtAssign { targets, value, range, .. })
+                    if targets
+                        .first()
+                        .is_some_and(|it| is_named(it, "__doc__") && it.range().start() == range.start()) =>
+                {
+                    if let Expr::StringLiteral(string) = value.as_ref() {
+                        self.doc(string);
+                    }
+                }
+                Stmt::AnnAssign(ast::StmtAnnAssign { target, value: Some(value), .. })
+                    if is_named(target, "__doc__") =>
+                {
+                    if let Expr::StringLiteral(string) = value.as_ref() {
+                        self.doc(string);
+                    }
+                }
+                Stmt::Expr(expression) if index > 0 => {
+                    let Expr::StringLiteral(string) = expression.value.as_ref() else { continue };
+                    let targets: &[Expr] = match &body[index - 1] {
+                        Stmt::Assign(it) => &it.targets,
+                        Stmt::AnnAssign(it) if it.value.is_some() => std::slice::from_ref(&it.target),
+                        _ => continue,
+                    };
+                    // `PyUtil.isInstanceAttribute`: an attribute of the first parameter of the method the assignment
+                    // stands in, not of an outer method's (the innermost scope binds it as the instance), unpacked
+                    let instance_attribute = || {
+                        let mut work: Vec<&Expr> = targets.iter().collect();
+                        while let Some(target) = work.pop() {
+                            match target {
+                                Expr::Tuple(it) => work.extend(it.elts.iter()),
+                                Expr::List(it) => work.extend(it.elts.iter()),
+                                Expr::Starred(it) => work.push(&it.value),
+                                Expr::Attribute(attribute) => {
+                                    if let Expr::Name(name) = attribute.value.as_ref()
+                                        && self.scopes.last().is_some_and(|scope| {
+                                            scope.names.get(self.text_of(name.range)).is_some_and(|it| it.style == SELF)
+                                        })
+                                    {
+                                        return true;
+                                    }
+                                }
+                                _ => {}
+                            }
+                        }
+                        false
+                    };
+                    let kind = self.scopes.last().map_or(Kind::Module, |it| it.kind);
+                    if self.text_of(string.range).contains("type:") || kind != Kind::Function || instance_attribute() {
+                        self.doc_tags(string);
+                    }
+                }
+                _ => {}
             }
         }
     }
@@ -941,10 +975,72 @@ impl<'t> Marks<'t> {
                 }
                 if let Some(spec) = spec {
                     self.mark_byte(before, b':', ESCAPE);
+                    if field.conversion != ConversionFlag::None || self.is_str_or_number(&field.expression) {
+                        for literal in spec.elements.literals() {
+                            format_spec::spans(
+                                self.text_of(literal.range),
+                                literal.range.start().to_u32(),
+                                &mut self.spans,
+                            );
+                        }
+                    }
                     lists.push(&spec.elements);
                 }
                 work.push(Work::Expr(&field.expression));
             }
+        }
+    }
+}
+
+/// The built-ins whose call answers a string or a number whatever their arguments, so a field of their value takes a
+/// format spec of the standard mini-language: `abs`, `round`, `sum`, `min` and `max` answer what their arguments make
+const STR_OR_NUMBER_CALLS: [&str; 23] = [
+    "all",
+    "any",
+    "ascii",
+    "bin",
+    "bool",
+    "callable",
+    "chr",
+    "complex",
+    "float",
+    "format",
+    "hasattr",
+    "hash",
+    "hex",
+    "id",
+    "input",
+    "int",
+    "isinstance",
+    "issubclass",
+    "len",
+    "oct",
+    "ord",
+    "repr",
+    "str",
+];
+
+impl Marks<'_> {
+    /// Whether the value of a field is a string or a number by its syntax alone, where `PyCharm` asks its type
+    /// (`PyFStringFormatSpecVisitor`): a string, an f-string, a number or a boolean literal, a signed number, a call of a
+    /// built-in of `STR_OR_NUMBER_CALLS` that the file does not rebind there. Not bytes, which take no format spec, nor
+    /// a t-string, a `Template`; any other value is of no known type, whose spec stays a string, as in `PyCharm`
+    fn is_str_or_number(&self, expr: &Expr) -> bool {
+        match expr {
+            Expr::StringLiteral(_) | Expr::FString(_) | Expr::NumberLiteral(_) | Expr::BooleanLiteral(_) => true,
+            Expr::UnaryOp(unary) => {
+                matches!(unary.op, UnaryOp::USub | UnaryOp::UAdd | UnaryOp::Invert)
+                    && matches!(unary.operand.as_ref(), Expr::NumberLiteral(_))
+            }
+            Expr::Call(call) => match call.func.as_ref() {
+                Expr::Name(name) => {
+                    let text = self.text_of(name.range);
+                    STR_OR_NUMBER_CALLS.contains(&text)
+                        && self.resolve(text, name.range.start().to_u32()) == PREDEFINED_SYMBOL
+                }
+                _ => false,
+            },
+            _ => false,
         }
     }
 }
@@ -1002,6 +1098,11 @@ impl<'t> Visitor<'t> for Children<'_, 't> {
 }
 
 impl<'t> Visitor<'t> for Marks<'t> {
+    fn visit_body(&mut self, body: &'t [Stmt]) {
+        self.variable_docstrings(body);
+        visitor::walk_body(self, body);
+    }
+
     fn visit_stmt(&mut self, stmt: &'t Stmt) {
         self.depth += 1;
         if self.depth > MAX_DEPTH {

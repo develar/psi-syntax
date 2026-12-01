@@ -11,6 +11,7 @@ pub mod nesting;
 
 pub use ruff_python_ast;
 pub use ruff_python_parser;
+pub use ruff_python_stdlib;
 pub use ruff_text_size;
 
 use std::borrow::Cow;
@@ -129,7 +130,8 @@ mod tests {
     fn a_file_that_does_not_parse_still_has_the_declarations_above_its_error() {
         let parsed = parse("def a():\n    pass\n\ndef b(:\n", Dialect::Python);
         assert!(!errors(&parsed).is_empty(), "the broken `def b(:` is an error");
-        let names: Vec<_> = parsed.syntax().body.iter().filter_map(|s| s.as_function_def_stmt()).map(|f| f.name.to_string()).collect();
+        let names: Vec<_> =
+            parsed.syntax().body.iter().filter_map(|s| s.as_function_def_stmt()).map(|f| f.name.to_string()).collect();
         assert_eq!(names, ["a", "b"], "both functions are in the tree");
     }
 
