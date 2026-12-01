@@ -35,19 +35,19 @@ use python_syntax::ruff_python_ast::{
 use python_syntax::ruff_text_size::{Ranged, TextRange};
 use std::collections::HashMap;
 
-const KEYWORD: u32 = Role::Keyword.style();
-const STRING: u32 = Role::String.style();
-const ESCAPE: u32 = Role::Escape.style();
+pub(super) const KEYWORD: u32 = Role::Keyword.style();
+pub(super) const STRING: u32 = Role::String.style();
+pub(super) const ESCAPE: u32 = Role::Escape.style();
 const DOC: u32 = Role::DocComment.style();
-const DECLARATION: u32 = Role::FunctionDeclaration.style();
-const DECORATOR: u32 = Role::Annotation.style();
-const PARAMETER: u32 = Role::Parameter.style();
-const SELF: u32 = Role::SelfValue.style();
-const LOCAL: u32 = Role::LocalVariable.style();
+pub(super) const DECLARATION: u32 = Role::FunctionDeclaration.style();
+pub(super) const DECORATOR: u32 = Role::Annotation.style();
+pub(super) const PARAMETER: u32 = Role::Parameter.style();
+pub(super) const SELF: u32 = Role::SelfValue.style();
+pub(super) const LOCAL: u32 = Role::LocalVariable.style();
 const TYPE_PARAMETER: u32 = Role::TypeParameter.style();
 const NAMED_ARGUMENT: u32 = Role::NamedArgument.style();
-const PREDEFINED_SYMBOL: u32 = Role::PredefinedSymbol.style();
-const SPECIAL_NAME: u32 = Role::SpecialName.style();
+pub(super) const PREDEFINED_SYMBOL: u32 = Role::PredefinedSymbol.style();
+pub(super) const SPECIAL_NAME: u32 = Role::SpecialName.style();
 
 /// The statements a walk nests at most: a module whose blocks, functions and patterns go deeper has no highlighting.
 /// Code nests a few levels (`CPython` stops at 100 indents); the bound keeps the walk's own recursion within
@@ -594,6 +594,12 @@ impl<'t> Marks<'t> {
         }
     }
 
+    /// Marks the name at `range` by its scopes (`resolve`): a capture of a pattern, the name of an `except … as`
+    fn mark_resolved(&mut self, range: TextRange) {
+        let style = self.resolve(self.text_of(range), range.start().to_u32());
+        self.mark(range, style);
+    }
+
     /// Marks the byte at `at` when the text has `byte` there: a `{`, `}`, `!` or `:` of an interpolation
     fn mark_byte(&mut self, at: u32, byte: u8, style: u32) {
         if self.text.as_bytes().get(at as usize) == Some(&byte) {
@@ -1026,9 +1032,7 @@ impl<'t> Visitor<'t> for Marks<'t> {
                 _ => None,
             };
             if let Some(name) = name {
-                let text = self.text_of(name.range);
-                let style = self.resolve(text, name.range.start().to_u32());
-                self.mark(name.range, style);
+                self.mark_resolved(name.range);
             }
             visitor::walk_pattern(self, pattern);
         }
@@ -1038,9 +1042,7 @@ impl<'t> Visitor<'t> for Marks<'t> {
     fn visit_except_handler(&mut self, handler: &'t ExceptHandler) {
         let ExceptHandler::ExceptHandler(it) = handler;
         if let Some(name) = &it.name {
-            let text = self.text_of(name.range);
-            let style = self.resolve(text, name.range.start().to_u32());
-            self.mark(name.range, style);
+            self.mark_resolved(name.range);
         }
         visitor::walk_except_handler(self, handler);
     }

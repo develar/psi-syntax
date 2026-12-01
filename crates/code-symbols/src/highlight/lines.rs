@@ -1,6 +1,37 @@
 //! The runs of the styles of each line, in the format of the view: the lines as `buildLineTable` of
 //! `src/lib/diff/line-table.ts` splits them (`\n`, `\r\n`, a lone `\r`; the empty line after a final line end is a line),
 //! offsets in UTF-16 code units, a pair (offset, style) where the style changes, none while it is the default foreground.
+//! The split itself is `line_ends`, which the highlighting's checks and the places of `navigate` read the lines by.
+
+/// The byte after each line end of `text`, in order, with the lines as the view splits them: a `\n`, and a `\r` that no
+/// `\n` follows, end a line
+pub fn line_ends(text: &str) -> impl Iterator<Item = usize> + '_ {
+    let bytes = text.as_bytes();
+    bytes
+        .iter()
+        .enumerate()
+        .filter(|&(index, &byte)| byte == b'\n' || (byte == b'\r' && bytes.get(index + 1) != Some(&b'\n')))
+        .map(|(index, _)| index + 1)
+}
+
+/// The byte each line of the view starts at: the first at 0, the empty line after a final line end at the text's end
+pub fn line_starts(text: &str) -> Vec<usize> {
+    std::iter::once(0).chain(line_ends(text)).collect()
+}
+
+/// The lines of the view, each without its line end
+pub fn view_lines(text: &str) -> Vec<&str> {
+    let mut start = 0;
+    let mut lines: Vec<&str> = line_ends(text)
+        .map(|end| {
+            let line = text[start..end].trim_end_matches(['\n', '\r']);
+            start = end;
+            line
+        })
+        .collect();
+    lines.push(&text[start..]);
+    lines
+}
 
 /// The highlighting of a text: the runs of every line
 #[derive(Debug, Clone, PartialEq, Eq, Default)]

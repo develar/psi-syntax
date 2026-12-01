@@ -46,6 +46,7 @@
 //! allow): **a change of any rule here or in the `navigate.rs` of a language that changes an answer bumps
 //! `RULES_VERSION`**, or a stored answer of the old rule outlives its fix.
 
+use crate::highlight::lines::{line_ends, line_starts};
 use code_tokens::Grammar;
 use std::collections::HashMap;
 use std::ops::Range;
@@ -312,36 +313,71 @@ impl NamesAt {
 /// The name at `position` of `text` and what its syntax says; `None` where no name is or the grammar is not in this
 /// build
 pub fn reference_at(grammar: Grammar, text: &str, position: Position) -> Option<ReferenceAt> {
-    match grammar {
+    match Navigator::of(grammar)? {
         #[cfg(feature = "kotlin")]
-        Grammar::Kotlin | Grammar::KotlinScript => {
-            crate::kotlin::navigate::reference_at(code_tokens::kotlin::file_kind(grammar), text, position)
-        }
+        Navigator::Kotlin(kind) => crate::kotlin::navigate::reference_at(kind, text, position),
         #[cfg(feature = "java")]
-        Grammar::Java => crate::psi_navigate::reference_at(&crate::java::navigate::NAVIGATION, text, position),
+        Navigator::Java => crate::psi_navigate::reference_at(&crate::java::navigate::NAVIGATION, text, position),
         #[cfg(feature = "csharp")]
-        Grammar::CSharp => crate::psi_navigate::reference_at(&crate::csharp::navigate::NAVIGATION, text, position),
+        Navigator::CSharp => crate::psi_navigate::reference_at(&crate::csharp::navigate::NAVIGATION, text, position),
         #[cfg(feature = "starlark")]
-        Grammar::Starlark | Grammar::StarlarkBuild => {
+        Navigator::Starlark => {
             crate::psi_navigate::reference_at(&crate::starlark::navigate::NAVIGATION, text, position)
         }
         #[cfg(feature = "typescript")]
-        Grammar::TypeScript | Grammar::Tsx | Grammar::JavaScript => {
-            crate::js::navigate::reference_at(code_tokens::js::dialect_of_grammar(grammar), text, position)
-        }
+        Navigator::Js(dialect) => crate::js::navigate::reference_at(dialect, text, position),
         #[cfg(feature = "rust")]
-        Grammar::Rust => crate::rust::navigate::reference_at(text, position),
-        // Python is highlighted, not navigated (`has_navigation`)
-        Grammar::Python | Grammar::PythonStub => None,
-        #[cfg(not(all(
-            feature = "kotlin",
-            feature = "java",
-            feature = "csharp",
-            feature = "starlark",
-            feature = "typescript",
-            feature = "rust"
-        )))]
-        _ => None,
+        Navigator::Rust => crate::rust::navigate::reference_at(text, position),
+    }
+}
+
+/// The parser that navigates a file of a grammar in this build and how it reads the file: the one table of
+/// `reference_at` and `with_names`, so a grammar without navigation or outside this build is `None` in one place
+#[derive(Clone, Copy)]
+enum Navigator {
+    #[cfg(feature = "kotlin")]
+    Kotlin(kotlin_syntax::FileKind),
+    #[cfg(feature = "java")]
+    Java,
+    #[cfg(feature = "csharp")]
+    CSharp,
+    #[cfg(feature = "starlark")]
+    Starlark,
+    #[cfg(feature = "typescript")]
+    Js(js_syntax::Dialect),
+    #[cfg(feature = "rust")]
+    Rust,
+}
+
+impl Navigator {
+    fn of(grammar: Grammar) -> Option<Self> {
+        match grammar {
+            #[cfg(feature = "kotlin")]
+            Grammar::Kotlin | Grammar::KotlinScript => Some(Self::Kotlin(code_tokens::kotlin::file_kind(grammar))),
+            #[cfg(feature = "java")]
+            Grammar::Java => Some(Self::Java),
+            #[cfg(feature = "csharp")]
+            Grammar::CSharp => Some(Self::CSharp),
+            #[cfg(feature = "starlark")]
+            Grammar::Starlark | Grammar::StarlarkBuild => Some(Self::Starlark),
+            #[cfg(feature = "typescript")]
+            Grammar::TypeScript | Grammar::Tsx | Grammar::JavaScript => {
+                Some(Self::Js(code_tokens::js::dialect_of_grammar(grammar)))
+            }
+            #[cfg(feature = "rust")]
+            Grammar::Rust => Some(Self::Rust),
+            // Python is highlighted, not navigated (`has_navigation`)
+            Grammar::Python | Grammar::PythonStub => None,
+            #[cfg(not(all(
+                feature = "kotlin",
+                feature = "java",
+                feature = "csharp",
+                feature = "starlark",
+                feature = "typescript",
+                feature = "rust"
+            )))]
+            _ => None,
+        }
     }
 }
 
@@ -661,36 +697,21 @@ fn clashes(
 /// The answer of `read` for the names of a parse of `text`; `None` where the grammar is not in this build or the text
 /// has no tree
 fn with_names<R: Send>(grammar: Grammar, text: &str, read: impl FnOnce(&dyn Names) -> R + Send) -> Option<R> {
-    match grammar {
+    match Navigator::of(grammar)? {
         #[cfg(feature = "kotlin")]
-        Grammar::Kotlin | Grammar::KotlinScript => {
-            Some(crate::kotlin::navigate::with_names(code_tokens::kotlin::file_kind(grammar), text, read))
-        }
+        Navigator::Kotlin(kind) => Some(crate::kotlin::navigate::with_names(kind, text, read)),
         #[cfg(feature = "java")]
-        Grammar::Java => Some(crate::psi_navigate::with_names(&crate::java::navigate::NAVIGATION, text, read)),
+        Navigator::Java => Some(crate::psi_navigate::with_names(&crate::java::navigate::NAVIGATION, text, read)),
         #[cfg(feature = "csharp")]
-        Grammar::CSharp => Some(crate::psi_navigate::with_names(&crate::csharp::navigate::NAVIGATION, text, read)),
+        Navigator::CSharp => Some(crate::psi_navigate::with_names(&crate::csharp::navigate::NAVIGATION, text, read)),
         #[cfg(feature = "starlark")]
-        Grammar::Starlark | Grammar::StarlarkBuild => {
+        Navigator::Starlark => {
             Some(crate::psi_navigate::with_names(&crate::starlark::navigate::NAVIGATION, text, read))
         }
         #[cfg(feature = "typescript")]
-        Grammar::TypeScript | Grammar::Tsx | Grammar::JavaScript => {
-            crate::js::navigate::with_names(code_tokens::js::dialect_of_grammar(grammar), text, read)
-        }
+        Navigator::Js(dialect) => crate::js::navigate::with_names(dialect, text, read),
         #[cfg(feature = "rust")]
-        Grammar::Rust => crate::rust::navigate::with_names(text, read),
-        // Python is highlighted, not navigated (`has_navigation`)
-        Grammar::Python | Grammar::PythonStub => None,
-        #[cfg(not(all(
-            feature = "kotlin",
-            feature = "java",
-            feature = "csharp",
-            feature = "starlark",
-            feature = "typescript",
-            feature = "rust"
-        )))]
-        _ => None,
+        Navigator::Rust => crate::rust::navigate::with_names(text, read),
     }
 }
 
@@ -799,13 +820,7 @@ pub(crate) struct Lines<'t> {
 
 impl<'t> Lines<'t> {
     pub(crate) fn of(text: &'t str) -> Self {
-        let bytes = text.as_bytes();
-        // a line ends at a `\n`, and at a `\r` that no `\n` follows
-        let ends =
-            |&(index, byte): &(usize, &u8)| *byte == b'\n' || (*byte == b'\r' && bytes.get(index + 1) != Some(&b'\n'));
-        let starts =
-            std::iter::once(0).chain(bytes.iter().enumerate().filter(ends).map(|(index, _)| index + 1)).collect();
-        Self { text, starts }
+        Self { text, starts: line_starts(text) }
     }
 
     /// The line of the byte `offset`, from 0
@@ -873,19 +888,8 @@ pub(crate) fn byte_offset(text: &str, position: Position) -> Option<usize> {
 /// The line and UTF-16 column of a byte offset, with the lines as the view splits them (`\n`, `\r\n`, a lone `\r`)
 pub(crate) fn position_of(text: &str, offset: usize) -> Position {
     let before = text.get(..offset).unwrap_or(text);
-    let bytes = before.as_bytes();
-    let mut line = 0u32;
-    let mut start = 0;
-    let mut index = 0;
-    while index < bytes.len() {
-        if bytes[index] == b'\n' || bytes[index] == b'\r' {
-            index += if bytes[index] == b'\r' && bytes.get(index + 1) == Some(&b'\n') { 2 } else { 1 };
-            line += 1;
-            start = index;
-        } else {
-            index += 1;
-        }
-    }
+    // a `\r` that ends `before` ends a line there, whatever follows it
+    let (line, start) = line_ends(before).fold((0u32, 0), |(line, _), end| (line + 1, end));
     Position { line, column: utf16_length(before.get(start..).unwrap_or_default()) }
 }
 

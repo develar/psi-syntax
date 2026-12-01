@@ -15,7 +15,7 @@
 //!
 //! `cargo run --release -p code-symbols --example highlight_check -- [--grammars py,ts] REPOSITORY…`
 
-use code_symbols::highlight::lines::LineRuns;
+use code_symbols::highlight::lines::{LineRuns, line_starts, view_lines};
 use code_symbols::highlight::{BOLD, ITALIC, MAX_BYTES, ROLE_BITS, Role, UNDERLINE, highlight};
 use code_tokens::{Grammar, TokenClass, grammar_of};
 use python_syntax::ruff_python_ast::token::TokenKind;
@@ -193,23 +193,6 @@ fn indent_depth(text: &str) -> usize {
     text.lines().map(|line| line.len() - line.trim_start().len()).max().unwrap_or(0) / 4
 }
 
-/// The lines of a text as the view splits them
-fn view_lines(text: &str) -> Vec<&str> {
-    let mut lines = Vec::new();
-    let (bytes, mut start, mut index) = (text.as_bytes(), 0, 0);
-    while index < bytes.len() {
-        if bytes[index] == b'\n' || bytes[index] == b'\r' {
-            lines.push(&text[start..index]);
-            index += if bytes[index] == b'\r' && bytes.get(index + 1) == Some(&b'\n') { 2 } else { 1 };
-            start = index;
-        } else {
-            index += 1;
-        }
-    }
-    lines.push(&text[start..]);
-    lines
-}
-
 /// What must hold of an answer: a runs line per line of the view, in each line offsets that increase and lie inside
 /// it, styles of roles of the view with font bits only
 fn invariants(text: &str, runs: &LineRuns) -> Result<(), String> {
@@ -234,22 +217,6 @@ fn invariants(text: &str, runs: &LineRuns) -> Result<(), String> {
         }
     }
     Ok(())
-}
-
-/// The byte each line of the view starts at
-fn line_starts(text: &str) -> Vec<usize> {
-    let mut starts = vec![0];
-    let bytes = text.as_bytes();
-    let mut index = 0;
-    while index < bytes.len() {
-        if bytes[index] == b'\n' || bytes[index] == b'\r' {
-            index += if bytes[index] == b'\r' && bytes.get(index + 1) == Some(&b'\n') { 2 } else { 1 };
-            starts.push(index);
-        } else {
-            index += 1;
-        }
-    }
-    starts
 }
 
 /// The style at byte `at` of the text, its line and its UTF-16 column

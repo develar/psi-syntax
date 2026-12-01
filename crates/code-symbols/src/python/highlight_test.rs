@@ -3,7 +3,10 @@
 //! `builtinDecorator.py`, `expressionAsDecorator.py`, `selfHighlightingInInnerFunc.py`,
 //! `nestedParamHighlightingInInnerFunc.py`, `localVariables.py`, `matchAndCaseKeywords.py`, `docStrings.py`)
 
-use super::highlight::{BUILTINS, PREDEFINED, escape_length};
+use super::highlight::{
+    BUILTINS, DECLARATION, DECORATOR, ESCAPE, KEYWORD, LOCAL, PARAMETER, PREDEFINED, PREDEFINED_SYMBOL, SELF,
+    SPECIAL_NAME, STRING, escape_length,
+};
 use crate::highlight::{COMMENT, Role, highlight};
 use code_tokens::{Grammar, grammar_of};
 use pretty_assertions::assert_eq;
@@ -16,17 +19,6 @@ fn style_at(text: &str, needle: &str, occurrence: usize) -> u32 {
 fn styles(text: &str, needles: &[&str]) -> Vec<u32> {
     needles.iter().map(|needle| style_at(text, needle, 0)).collect()
 }
-
-const KEYWORD: u32 = Role::Keyword.style();
-const STRING: u32 = Role::String.style();
-const ESCAPE: u32 = Role::Escape.style();
-const DECLARATION: u32 = Role::FunctionDeclaration.style();
-const DECORATOR: u32 = Role::Annotation.style();
-const PARAMETER: u32 = Role::Parameter.style();
-const SELF: u32 = Role::SelfValue.style();
-const LOCAL: u32 = Role::LocalVariable.style();
-const PREDEFINED_SYMBOL: u32 = Role::PredefinedSymbol.style();
-const SPECIAL_NAME: u32 = Role::SpecialName.style();
 
 #[test]
 fn a_python_file_and_a_stub_have_their_grammars() {

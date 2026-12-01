@@ -101,3 +101,34 @@ pub fn on_own_stack<R: Send>(stack: usize, work: impl FnOnce() -> R + Send) -> O
         Some(handle.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic)))
     })
 }
+
+/// The bound of a parser whose depth its caller counts from the tokens before the parse (`levels`: rust-analyzer's and
+/// ruff's, `rust_syntax::nesting` and `python_syntax::nesting`): the stack one level may take and the deepest file
+/// parsed at all.
+#[derive(Copy, Clone, PartialEq, Eq, Debug)]
+pub struct Nesting {
+    /// The stack a level may take, with room for the build's frames.
+    pub bytes_per_level: usize,
+    /// The deepest file parsed at all: past it no code is written by hand.
+    pub max_levels: usize,
+}
+
+impl Nesting {
+    /// The levels a file may have and still be parsed on the caller's stack: those of `STACK`.
+    pub const fn inline_levels(self) -> usize {
+        STACK / self.bytes_per_level
+    }
+
+    /// Runs `work` (a parse of a file of `levels` and what reads and drops its tree) where the stack holds its
+    /// recursion: here when the file is shallow, else on a thread with a stack for its levels (`on_own_stack`). None
+    /// when the file is deeper than `max_levels` or the thread cannot be made.
+    pub fn run<R: Send>(self, levels: usize, work: impl FnOnce() -> R + Send) -> Option<R> {
+        if levels <= self.inline_levels() {
+            return Some(work());
+        }
+        if levels > self.max_levels {
+            return None;
+        }
+        on_own_stack((levels * self.bytes_per_level).next_multiple_of(1 << 20) + (1 << 20), work)
+    }
+}

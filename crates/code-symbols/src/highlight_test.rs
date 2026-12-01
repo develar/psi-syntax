@@ -2,7 +2,7 @@
 //! pieces; `CODE_SYMBOLS_UPDATE=1 cargo nextest run -p code-symbols` rewrites them, review the diff), the lines and
 //! offsets of the view. The roles against those of the view are a test of Branch Deck (`file-diffs`, `roles_match_the_view`).
 
-use crate::highlight::lines::LineRuns;
+use crate::highlight::lines::{LineRuns, line_starts, view_lines};
 use crate::highlight::{BOLD, ITALIC, ROLE_BITS, Role, STATIC_FIELD, UNDERLINE, highlight};
 use code_tokens::{Grammar, grammar_of};
 use std::fmt::Write as _;
@@ -23,25 +23,6 @@ fn style_name(style: u32) -> String {
         }
     }
     name
-}
-
-/// The lines of a text as the view splits them
-fn view_lines(text: &str) -> Vec<&str> {
-    let mut lines = Vec::new();
-    let mut start = 0;
-    let bytes = text.as_bytes();
-    let mut index = 0;
-    while index < bytes.len() {
-        if bytes[index] == b'\n' || bytes[index] == b'\r' {
-            lines.push(&text[start..index]);
-            index += if bytes[index] == b'\r' && bytes.get(index + 1) == Some(&b'\n') { 2 } else { 1 };
-            start = index;
-        } else {
-            index += 1;
-        }
-    }
-    lines.push(&text[start..]);
-    lines
 }
 
 /// Each line with the pieces in a style other than the default foreground, as `style "text"`
@@ -104,6 +85,10 @@ fn splits_lines_and_counts_utf16_offsets_as_the_view() {
     // `val` at 0, the top-level property `𝔸` at 4 (two UTF-16 units), `"x"` after `𝔸 = `: offset 4 + 2 + 3 = 9
     assert_eq!(third, [0, Role::Keyword.style(), 3, 0, 4, STATIC_FIELD, 6, 0, 9, Role::String.style()]);
     assert_eq!(runs.line(3), &[] as &[u32]);
+    assert_eq!(view_lines(text), ["val a = 1", "val b = 2", "val 𝔸 = \"x\"", ""]);
+    assert_eq!(line_starts(text), [0, 11, 21, text.len()]);
+    // a `\r` that ends the text ends a line: the `\n` after it is not there
+    assert_eq!(view_lines("a\r"), ["a", ""]);
 }
 
 #[test]

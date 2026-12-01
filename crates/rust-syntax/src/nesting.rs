@@ -6,6 +6,7 @@
 //! `run` parses a shallow file on the caller's stack, a deeper one on a thread with a stack sized for it, and gives up
 //! on a file deeper than any real code (`MAX_LEVELS`).
 
+use psi_builder::stack::Nesting;
 use ra_ap_rustc_lexer::{FrontmatterAllowed, TokenKind as T, tokenize};
 
 /// The stack a level may take: about four times the most a release build measured, 1.16 KiB a level of nested blocks
@@ -19,25 +20,21 @@ const BYTES_PER_LEVEL: usize = 32 * 1024;
 /// The levels a file may have and still be parsed on the caller's stack: those of `psi_builder::stack::STACK`, half a
 /// worker's 2 MiB, the caller having used some before it parses (256 in a release build; 0.15% of 90 000 files
 /// of published crates count more, a table or a long chain of calls).
-pub const INLINE_LEVELS: usize = psi_builder::stack::STACK / BYTES_PER_LEVEL;
+pub const INLINE_LEVELS: usize = NESTING.inline_levels();
 
 /// The deepest file parsed at all: past it no code is written by hand, and its thread would reserve 512 MiB of stack
 /// in a release build (the deepest of the published crates counts 4 133, unicode-normalization's tables).
 pub const MAX_LEVELS: usize = 128 * 1024;
 
+/// The bound `run` applies, `psi_builder::stack`'s rule of every parser bounded from its tokens
+const NESTING: Nesting = Nesting { bytes_per_level: BYTES_PER_LEVEL, max_levels: MAX_LEVELS };
+
 /// Runs `work` (a parse of the file of `text` and what reads its tree) where the stack holds its recursion: here when
-/// the file is shallow, else on a thread with a stack for its `levels` (`psi_builder::stack::on_own_stack`). None when the file
-/// is deeper than `MAX_LEVELS` or the thread cannot be made: no answer, which the caller reports as a file it cannot
-/// parse.
+/// the file is shallow, else on a thread with a stack for its `levels` (`psi_builder::stack::Nesting::run`). None when
+/// the file is deeper than `MAX_LEVELS` or the thread cannot be made: no answer, which the caller reports as a file it
+/// cannot parse.
 pub fn run<R: Send>(text: &str, work: impl FnOnce() -> R + Send) -> Option<R> {
-    let levels = levels(text);
-    if levels <= INLINE_LEVELS {
-        return Some(work());
-    }
-    if levels > MAX_LEVELS {
-        return None;
-    }
-    psi_builder::stack::on_own_stack((levels * BYTES_PER_LEVEL).next_multiple_of(1 << 20) + (1 << 20), work)
+    NESTING.run(levels(text), work)
 }
 
 /// The state of one bracket level of `levels`: what came before it at the level around it, and what its own tokens
