@@ -6,7 +6,7 @@
 //!   is a name where it names something), a number, a string with its escapes (none in a raw string; no `\u`, `\U` or
 //!   `\N{…}` in bytes; an escape Python does not know stays string), an f-string's and a t-string's text with its
 //!   escapes, `{{` and `}}` string; a comment.
-//! - **Declarations**: a function's name (a method of the data model, `__init__`, a predefined symbol), a class's name
+//! - **Declarations**: a function's name (a method of the data model, `__init__`, a special name), a class's name
 //!   plain; a decorator, its `@` and its dotted name, the arguments of its call code; a docstring, the first statement
 //!   of a module, a class or a function that is a string, a doc comment.
 //! - **Names by their scopes** (Python's: a function's, a lambda's and a comprehension's names bind in all of it, a
@@ -15,7 +15,7 @@
 //!   (`self`, `cls`) a self value; a local of a function a local variable; a type parameter. A name the file does not
 //!   bind where it is used (a module-level binding counts from its first place on at module level, everywhere inside a
 //!   function) that is a built-in (`BUILTINS`: `len`, `ValueError`) a predefined symbol; a name of the data model
-//!   (`PREDEFINED`) after a `.` or in a class body one too. A keyword argument's name (`f(x=1)`) a named argument.
+//!   (`PREDEFINED`) after a `.` or in a class body a special name, as `PyCharm` colours them apart. A keyword argument's name (`f(x=1)`) a named argument.
 //! - **Interpolations**: the `{` and `}` of an f-string's or a t-string's field, its conversion (`!r`) and the `:` of
 //!   its format spec in the colour of an escape, as `PyCharm`'s fragment colours fall back to it; the code inside is code.
 //!
@@ -47,6 +47,7 @@ const LOCAL: u32 = Role::LocalVariable.style();
 const TYPE_PARAMETER: u32 = Role::TypeParameter.style();
 const NAMED_ARGUMENT: u32 = Role::NamedArgument.style();
 const PREDEFINED_SYMBOL: u32 = Role::PredefinedSymbol.style();
+const SPECIAL_NAME: u32 = Role::SpecialName.style();
 
 /// The statements a walk nests at most: a module whose blocks, functions and patterns go deeper has no highlighting.
 /// Code nests a few levels (`CPython` stops at 100 indents); the bound keeps the walk's own recursion within
@@ -747,7 +748,7 @@ impl<'t> Marks<'t> {
         }
         let name = self.text_of(function.name.range);
         let predefined = is_predefined(name) && (method || matches!(name, "__getattr__" | "__dir__"));
-        self.mark(function.name.range, if predefined { PREDEFINED_SYMBOL } else { DECLARATION });
+        self.mark(function.name.range, if predefined { SPECIAL_NAME } else { DECLARATION });
         self.type_params(function.type_params.as_deref());
         self.parameter_values(&function.parameters);
         if let Some(returns) = &function.returns {
@@ -787,11 +788,11 @@ impl<'t> Marks<'t> {
         self.in_class = outer;
     }
 
-    /// A name: by its scopes; a name of the data model in a class body a predefined one (`__slots__ = …`)
+    /// A name: by its scopes; a name of the data model in a class body a special name (`__slots__ = …`)
     fn name(&mut self, name: &ast::ExprName) {
         let text = self.text_of(name.range);
         let style = if self.scopes.last().is_some_and(|it| it.kind == Kind::Class) && is_predefined(text) {
-            PREDEFINED_SYMBOL
+            SPECIAL_NAME
         } else {
             self.resolve(text, name.range.start().to_u32())
         };
@@ -834,7 +835,7 @@ impl<'t> Marks<'t> {
             Expr::Name(name) => self.name(name),
             Expr::Attribute(attribute) => {
                 if is_predefined(self.text_of(attribute.attr.range)) {
-                    self.mark(attribute.attr.range, PREDEFINED_SYMBOL);
+                    self.mark(attribute.attr.range, SPECIAL_NAME);
                 }
                 work.push(Work::Expr(&attribute.value));
             }

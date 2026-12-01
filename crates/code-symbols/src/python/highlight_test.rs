@@ -26,6 +26,7 @@ const PARAMETER: u32 = Role::Parameter.style();
 const SELF: u32 = Role::SelfValue.style();
 const LOCAL: u32 = Role::LocalVariable.style();
 const PREDEFINED_SYMBOL: u32 = Role::PredefinedSymbol.style();
+const SPECIAL_NAME: u32 = Role::SpecialName.style();
 
 #[test]
 fn a_python_file_and_a_stub_have_their_grammars() {
@@ -36,14 +37,14 @@ fn a_python_file_and_a_stub_have_their_grammars() {
     assert_eq!(crate::test_support::style_at(Grammar::PythonStub, stub, "f(", 0), DECLARATION);
 }
 
-/// `declarations.py`: a function's name a declaration, a class's plain, a method of the data model predefined, one it
-/// does not know (`__made_up__`) a declaration
+/// `declarations.py`: a function's name a declaration, a class's plain, a method of the data model a special name, one
+/// it does not know (`__made_up__`) a declaration
 #[test]
 fn a_def_and_a_class_are_declarations() {
     let text = "def foo():\n    pass\n\nclass Moo:\n    def __init__(self):\n        pass\n\n    def __made_up__(self):\n        return None\n";
     assert_eq!(
         styles(text, &["def", "foo", "class", "Moo", "__init__", "self", "__made_up__", "None"]),
-        [KEYWORD, DECLARATION, KEYWORD, 0, PREDEFINED_SYMBOL, SELF, DECLARATION, KEYWORD]
+        [KEYWORD, DECLARATION, KEYWORD, 0, SPECIAL_NAME, SELF, DECLARATION, KEYWORD]
     );
 }
 
@@ -119,7 +120,8 @@ fn a_keyword_argument_is_a_named_argument() {
 }
 
 /// `builtins.py`: a built-in before the module rebinds it is predefined, after it plain; a function sees the module's
-/// binding wherever it stands; a name of the data model after a `.` and in a class body predefined
+/// binding wherever it stands; a name of the data model after a `.` and in a class body a special name, which `PyCharm`
+/// colours apart from a built-in
 #[test]
 fn a_builtin_is_predefined_until_the_file_rebinds_it() {
     let text = "len(\"\")\nlen = []\nlen\n\ndef f():\n    return str(1)\n\nstr = None\n\nclass A(object):\n    __slots__ = ()\n\n    def g(self):\n        return self.__class__, ValueError\n";
@@ -129,7 +131,7 @@ fn a_builtin_is_predefined_until_the_file_rebinds_it() {
     );
     assert_eq!(
         styles(text, &["str(1)", "str =", "object", "__slots__", "__class__", "ValueError"]),
-        [0, 0, PREDEFINED_SYMBOL, PREDEFINED_SYMBOL, PREDEFINED_SYMBOL, PREDEFINED_SYMBOL]
+        [0, 0, PREDEFINED_SYMBOL, SPECIAL_NAME, SPECIAL_NAME, PREDEFINED_SYMBOL]
     );
     let local = "def h():\n    id = 3\n    return id\n";
     assert_eq!(style_at(local, "id\n", 0), LOCAL, "a local named as a built-in is the local");

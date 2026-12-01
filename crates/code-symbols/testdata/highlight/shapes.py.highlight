@@ -20,10 +20,10 @@
  13:     radius: float
      predefinedSymbol "float"
  14:     __slots__ = ("radius",)
-     predefinedSymbol "__slots__" · string "\"radius\""
+     specialName "__slots__" · string "\"radius\""
  15: 
  16:     def __init__(self, radius: float = 1.0) -> None:
-     keyword "def" · predefinedSymbol "__init__" · selfValue "self" · parameter "radius" · predefinedSymbol "float" · number "1.0" · keyword "None"
+     keyword "def" · specialName "__init__" · selfValue "self" · parameter "radius" · predefinedSymbol "float" · number "1.0" · keyword "None"
  17:         self.radius = radius
      selfValue "self" · parameter "radius"
  18: 

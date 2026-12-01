@@ -94,14 +94,18 @@ pub enum Role {
     Parameter,
     /// A function that the file exports or imports, or one it does not declare (`setTimeout`): italic in the light scheme
     GlobalFunction,
-    /// A built-in name of Python (`len`, `ValueError`) and a name of its data model (`__init__`, `x.__dict__`):
-    /// `PREDEFINED_SYMBOL`, `PyCharm`'s colour of them. Last, so that no id before it moves
+    /// A built-in name of Python (`len`, `ValueError`): `PY.BUILTIN_NAME`, `PyCharm`'s colour of it, whose parent is
+    /// `PREDEFINED_SYMBOL`
     PredefinedSymbol,
+    /// A name of Python's data model (`__init__`, `x.__dict__`, `__slots__`): `PY.PREDEFINED_DEFINITION` and
+    /// `PY.PREDEFINED_USAGE`, `PyCharm`'s "special names", in another colour than a built-in. Last, so that no id before
+    /// it moves
+    SpecialName,
 }
 
 impl Role {
     /// The names of the view, in the order of the ids after the default foreground
-    pub const NAMES: [&'static str; 31] = [
+    pub const NAMES: [&'static str; 32] = [
         "keyword",
         "string",
         "escape",
@@ -133,6 +137,7 @@ impl Role {
         "parameter",
         "globalFunction",
         "predefinedSymbol",
+        "specialName",
     ];
 
     pub const fn style(self) -> u32 {
