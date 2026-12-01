@@ -307,6 +307,7 @@ dependencies = [
  "line-diff",
  "pretty_assertions",
  "psi-builder",
+ "python-syntax",
  "rust-syntax",
  "serde",
  "serde_json",
@@ -323,6 +324,7 @@ dependencies = [
  "kotlin-syntax",
  "pretty_assertions",
  "psi-builder",
+ "python-syntax",
  "rust-syntax",
  "starlark-syntax",
 ]
