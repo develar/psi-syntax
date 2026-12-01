@@ -17,6 +17,10 @@ pub struct Run {
     pub wall: Duration,
     pub cpu: Option<Duration>,
     pub max_rss_bytes: Option<u64>,
+    /// The peak of the child's memory (`Memory::peak_footprint`: macOS's physical footprint, Linux's resident
+    /// high-water mark), sampled while `run_within` waits for it. `None` where the platform has no `memory` or the child
+    /// ended before a sample.
+    pub peak_footprint: Option<u64>,
     pub instructions: Option<u64>,
     pub cycles: Option<u64>,
     pub foreign_cpu: Option<Duration>,
@@ -483,7 +487,17 @@ pub fn counts_instructions() -> bool {
 /// fails the suite instead of stalling it. Ctrl+C ends the wait too.
 pub fn run_within(cmd: &mut Command, timeout: Duration) -> Result<Run> {
     let mut p = Piped::spawn(cmd)?;
+    let pid = p.child.id();
+    let mut peak: Option<u64> = None;
+    let mut polls = 0u32;
     let status = loop {
+        // The lifetime peak only grows, so the last sample before the exit is the peak but for its last 50 ms.
+        if polls.is_multiple_of(25)
+            && let Some(m) = memory(pid)
+        {
+            peak = Some(peak.map_or(m.peak_footprint, |p| p.max(m.peak_footprint)));
+        }
+        polls = polls.wrapping_add(1);
         if let Some(status) = p.child.try_wait()? {
             break status;
         }
@@ -495,7 +509,7 @@ pub fn run_within(cmd: &mut Command, timeout: Duration) -> Result<Run> {
         }
         std::thread::sleep(Duration::from_millis(2));
     };
-    Ok(p.finish(exit_code(status)))
+    Ok(Run { peak_footprint: peak, ..p.finish(exit_code(status)) })
 }
 
 /// The exit code of a child as a shell gives it: its own, or 128 and the signal that ended it (a crash, a kill),
@@ -882,7 +896,23 @@ pub fn memory(pid: u32) -> Option<Memory> {
     })
 }
 
-#[cfg(not(target_os = "macos"))]
+/// The memory of `pid` from `/proc/PID/status` (Linux): its resident size now (`VmRSS`) as its footprint and resident
+/// size, and its high-water mark (`VmHWM`, what `wait4` reports as `ru_maxrss`) as the peak.
+#[cfg(target_os = "linux")]
+pub fn memory(pid: u32) -> Option<Memory> {
+    let status = std::fs::read_to_string(format!("/proc/{pid}/status")).ok()?;
+    status_memory(&status)
+}
+
+/// `VmRSS` and `VmHWM` of a `/proc/PID/status`, in bytes.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn status_memory(status: &str) -> Option<Memory> {
+    let kb = |name: &str| -> Option<u64> { status.lines().find_map(|l| l.strip_prefix(name))?.split_whitespace().next()?.parse().ok() };
+    let (rss, hwm) = (kb("VmRSS:")? * 1024, kb("VmHWM:")? * 1024);
+    Some(Memory { footprint: rss, peak_footprint: hwm, resident: rss })
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 pub fn memory(_: u32) -> Option<Memory> {
     None
 }
@@ -1021,6 +1051,24 @@ pub fn busy_processes(all: &[Process], me: u32, min_cpu: f64) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
+
+    /// Linux's peak is the high-water mark of `/proc/PID/status`.
+    #[test]
+    fn a_linux_status_gives_the_resident_size_and_its_high_water_mark() {
+        let m = super::status_memory("Name:\tx\nVmHWM:\t    2048 kB\nVmRSS:\t    1024 kB\n").unwrap();
+        assert_eq!((m.footprint, m.peak_footprint, m.resident), (1024 * 1024, 2048 * 1024, 1024 * 1024));
+        assert!(super::status_memory("Name:\tx\n").is_none());
+    }
+
+    /// `run_within` samples the child's footprint while it runs: a child that lives long enough has a peak.
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[test]
+    fn a_child_waited_for_within_a_limit_has_its_peak_footprint() {
+        use super::*;
+        let run = run_within(Command::new("sh").args(["-c", "sleep 0.3"]), Duration::from_secs(20)).unwrap();
+        assert_eq!(run.code, 0);
+        assert!(run.peak_footprint.is_some_and(|p| p > 0), "{:?}", run.peak_footprint);
+    }
 
     /// A child that waits for nothing that comes is killed after the window, with what it was, not waited for.
     #[cfg(unix)]
