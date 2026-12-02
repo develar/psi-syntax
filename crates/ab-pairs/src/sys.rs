@@ -264,13 +264,7 @@ pub mod watch {
 
     /// Is `pid`, our unreaped child, still running (not exited, not reaped): a stopped watch never signals a reused pid.
     fn running(pid: libc::pid_t) -> bool {
-        // SAFETY: a zeroed siginfo_t is valid; WNOHANG | WNOWAIT neither blocks nor reaps.
-        let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
-        let r = unsafe {
-            libc::waitid(libc::P_PID, pid as libc::id_t, &mut info, libc::WEXITED | libc::WNOHANG | libc::WNOWAIT)
-        };
-        // SAFETY: si_pid of the info waitid filled; 0 while the child runs.
-        r == 0 && unsafe { info.si_pid() } == 0
+        !super::exited_unreaped(pid, super::ExitWait::Poll).unwrap_or(true)
     }
 
     /// `root` and its descendants, parents first.
@@ -486,11 +480,13 @@ pub fn counts_instructions() -> bool {
 /// Run an untimed child (a suite's query) to its end with captured output, killed after `timeout`: a hung answer
 /// fails the suite instead of stalling it. Ctrl+C ends the wait too.
 pub fn run_within(cmd: &mut Command, timeout: Duration) -> Result<Run> {
+    let counting = counters::Counting::arm(cmd);
     let mut p = Piped::spawn(cmd)?;
+    let counters = counting.started();
     let pid = p.child.id();
     let mut peak: Option<u64> = None;
     let mut polls = 0u32;
-    let status = loop {
+    loop {
         // The lifetime peak only grows, so the last sample before the exit is the peak but for its last 50 ms.
         if polls.is_multiple_of(25)
             && let Some(m) = memory(pid)
@@ -498,8 +494,8 @@ pub fn run_within(cmd: &mut Command, timeout: Duration) -> Result<Run> {
             peak = Some(peak.map_or(m.peak_footprint, |p| p.max(m.peak_footprint)));
         }
         polls = polls.wrapping_add(1);
-        if let Some(status) = p.child.try_wait()? {
-            break status;
+        if has_exited(&mut p.child).context("waitid")? {
+            break;
         }
         if p.start.elapsed() > timeout || INTERRUPTED.load(Ordering::SeqCst) {
             let _ = p.child.kill();
@@ -508,17 +504,60 @@ pub fn run_within(cmd: &mut Command, timeout: Duration) -> Result<Run> {
             return Err(TimedOut { what: format!("{cmd:?}"), seconds: timeout.as_secs_f64() }.into());
         }
         std::thread::sleep(Duration::from_millis(2));
-    };
-    Ok(Run { peak_footprint: peak, ..p.finish(exit_code(status)) })
+    }
+    let (code, cpu, max_rss_bytes, counted) = wait_with_usage(&mut p.child, counters)?;
+    let (instructions, cycles) = counted.map_or((None, None), |(i, c)| (Some(i), Some(c)));
+    Ok(Run { peak_footprint: peak, cpu, max_rss_bytes, instructions, cycles, ..p.finish(code) })
 }
 
-/// The exit code of a child as a shell gives it: its own, or 128 and the signal that ended it (a crash, a kill),
-/// as `run_measured` reads it from `wait4`.
-fn exit_code(status: std::process::ExitStatus) -> i32 {
-    #[cfg(unix)]
-    if let Some(signal) = std::os::unix::process::ExitStatusExt::signal(&status) {
-        return 128 + signal;
+/// Whether `child` has exited, without reaping it: its pid stays a zombie of ours, so its counters can still be read
+/// (`wait_with_usage`).
+#[cfg(unix)]
+fn has_exited(child: &mut Child) -> std::io::Result<bool> {
+    exited_unreaped(child.id() as libc::pid_t, ExitWait::Poll)
+}
+
+#[cfg(not(unix))]
+fn has_exited(child: &mut Child) -> std::io::Result<bool> {
+    // Windows reaps nothing: the exit status stays readable after `try_wait`.
+    Ok(child.try_wait()?.is_some())
+}
+
+/// Whether `exited_unreaped` waits for the exit or only looks.
+#[cfg(unix)]
+#[derive(Clone, Copy, PartialEq)]
+enum ExitWait {
+    Block,
+    Poll,
+}
+
+/// Whether `pid`, our unreaped child, has exited, leaving it a zombie of ours (`waitid` with `WNOWAIT`): until a
+/// `wait4` reaps it no other process can take its pid, so its counters can still be read and a signal to it reaches
+/// no other process. `Block` waits for the exit (always true then), `Poll` only looks; an interrupted call is retried.
+/// The one probe of `run_within`, `watch` and `counters`.
+#[cfg(unix)]
+fn exited_unreaped(pid: libc::pid_t, wait: ExitWait) -> std::io::Result<bool> {
+    let flags = libc::WEXITED | libc::WNOWAIT | if wait == ExitWait::Poll { libc::WNOHANG } else { 0 };
+    loop {
+        // SAFETY: a zeroed siginfo_t is valid (XNU leaves it untouched under WNOHANG while the child runs); waitid
+        // fills it for our own child.
+        let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
+        // SAFETY: P_PID of our own child, a valid out-pointer.
+        if unsafe { libc::waitid(libc::P_PID, pid as libc::id_t, &mut info, flags) } == 0 {
+            // An unchanged child under WNOHANG leaves `si_pid` zero.
+            // SAFETY: waitid wrote `info`.
+            return Ok(unsafe { info.si_pid() } != 0);
+        }
+        let e = std::io::Error::last_os_error();
+        if e.kind() != std::io::ErrorKind::Interrupted {
+            return Err(e);
+        }
     }
+}
+
+/// The exit code of a child as a shell gives it on a platform without `wait4`: its own, or -1.
+#[cfg(not(unix))]
+fn exit_code(status: std::process::ExitStatus) -> i32 {
     status.code().unwrap_or(-1)
 }
 
@@ -607,10 +646,10 @@ fn wait_with_usage(
         }
     }
     let time = |t: libc::timeval| Duration::from_secs(t.tv_sec as u64) + Duration::from_micros(t.tv_usec as u64);
-    let cpu = time(usage.ru_utime) + time(usage.ru_stime);
     // Bytes on macOS, KiB on Linux.
     let rss = usage.ru_maxrss as u64 * if cfg!(target_os = "macos") { 1 } else { 1024 };
     let code = if libc::WIFEXITED(status) { libc::WEXITSTATUS(status) } else { 128 + libc::WTERMSIG(status) };
+    let cpu = time(usage.ru_utime) + time(usage.ru_stime);
     Ok((code, Some(cpu), Some(rss), counted))
 }
 
@@ -620,7 +659,7 @@ fn wait_with_usage(
     _: counters::Started,
 ) -> Result<(i32, Option<Duration>, Option<u64>, Option<(u64, u64)>)> {
     let status = child.wait()?;
-    Ok((status.code().unwrap_or(-1), None, None, None))
+    Ok((exit_code(status), None, None, None))
 }
 
 /// The hardware counters of one timed child: instructions retired and cycles. The two platforms count different
@@ -664,17 +703,7 @@ mod counters {
     /// Waits for `pid`, our unreaped child, to exit, leaving it a zombie for `wait4`; false on an error.
     #[cfg(any(target_os = "macos", target_os = "linux"))]
     fn exited(pid: libc::pid_t) -> bool {
-        loop {
-            // SAFETY: a zeroed siginfo_t is valid; waitid fills it for our own child and, with WNOWAIT, leaves it
-            // unreaped.
-            let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
-            if unsafe { libc::waitid(libc::P_PID, pid as libc::id_t, &mut info, libc::WEXITED | libc::WNOWAIT) } == 0 {
-                return true;
-            }
-            if std::io::Error::last_os_error().kind() != std::io::ErrorKind::Interrupted {
-                return false;
-            }
-        }
+        super::exited_unreaped(pid, super::ExitWait::Block).unwrap_or(false)
     }
 
     #[cfg(target_os = "macos")]
@@ -1068,6 +1097,23 @@ mod tests {
         let run = run_within(Command::new("sh").args(["-c", "sleep 0.3"]), Duration::from_secs(20)).unwrap();
         assert_eq!(run.code, 0);
         assert!(run.peak_footprint.is_some_and(|p| p > 0), "{:?}", run.peak_footprint);
+    }
+
+    /// `run_within` reads its child's CPU, exit code and counters from `wait4` as `run_measured` does: a sleeping
+    /// child's CPU is below its wall, an exit code and a signal come as a shell gives them, and instructions where the
+    /// host counts them.
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[test]
+    fn a_child_waited_for_within_a_limit_has_its_cpu_code_and_counters() {
+        use super::*;
+        let run = run_within(Command::new("sh").args(["-c", "sleep 0.3"]), Duration::from_secs(20)).unwrap();
+        // A child that only sleeps spends next to no CPU however long it lives: the time is its own, not the host's.
+        assert!(run.cpu.is_some_and(|c| c < run.wall), "{:?} of {:?}", run.cpu, run.wall);
+        assert_eq!(run_within(Command::new("sh").args(["-c", "exit 3"]), Duration::from_secs(20)).unwrap().code, 3);
+        // Its counters where the host counts them, read before the reap as `run_measured` reads them.
+        let busy = run_within(Command::new("sh").args(["-c", "i=0; while [ $i -lt 20000 ]; do i=$((i+1)); done"]), Duration::from_secs(60)).unwrap();
+        assert_eq!(busy.instructions.is_some_and(|i| i > 0), counts_instructions(), "{:?}", busy.instructions);
+        assert_eq!(run_within(Command::new("sh").args(["-c", "kill -9 $$"]), Duration::from_secs(20)).unwrap().code, 128 + 9);
     }
 
     /// A child that waits for nothing that comes is killed after the window, with what it was, not waited for.
