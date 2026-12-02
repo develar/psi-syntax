@@ -16,6 +16,9 @@ use std::time::{Duration, Instant};
 pub struct Run {
     pub wall: Duration,
     pub cpu: Option<Duration>,
+    /// `wait4`'s `ru_maxrss`. On Linux it is never under the resident size of the process that forked the child (the
+    /// kernel folds the memory the child had before its exec into it): from a parent that holds more than the child
+    /// will, read `peak_footprint`.
     pub max_rss_bytes: Option<u64>,
     /// The peak of the child's memory (`Memory::peak_footprint`: macOS's physical footprint, Linux's resident
     /// high-water mark), sampled while `run_within` waits for it. `None` where the platform has no `memory` or the child
