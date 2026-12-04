@@ -30,8 +30,11 @@ pub struct Written {
     pub bare: Vec<String>,
     /// The loaded names it uses, whose definitions may write more.
     pub loaded: Vec<String>,
-    /// The first label it computes (`Label(x)`, a joined or formatted label), which no literal names.
+    /// The first label it computes (`Label(x)`, a joined or formatted label) in no package a literal names.
     pub building: Option<String>,
+    /// The packages of the labels it joins inside a package they name (`label::package_of_join`): `//p` of
+    /// `"//p:" + x`, empty for the package it is written in (`":x" + v`). Any target of the package may be meant.
+    pub packages: Vec<String>,
     /// The globs it lists: patterns, not labels.
     pub globs: Vec<Glob>,
 }
@@ -96,16 +99,29 @@ pub fn collect(
         }
         Expr::Bin(op, a, b) => {
             let shaped = |e: &Expr| match e {
-                Expr::Str(s) => label::shaped(s),
-                Expr::Name(n) => matches!(file.assigns.get(n), Some(Expr::Str(s)) if label::shaped(s)),
-                _ => false,
+                Expr::Str(s) if label::shaped(s) => Some(s.clone()),
+                Expr::Name(n) => match file.assigns.get(n) {
+                    Some(Expr::Str(s)) if label::shaped(s) => Some(s.clone()),
+                    _ => None,
+                },
+                _ => None,
             };
             let literal = |e: &Expr| matches!(e, Expr::Str(_));
-            if matches!(*op, "+" | "%")
-                && (shaped(a) && !literal(b) || shaped(b) && !literal(a))
-                && out.building.is_none()
-            {
-                out.building = Some(format!("a label joined at line {}", out.line));
+            if matches!(*op, "+" | "%") {
+                // A value joined after a label-shaped piece may stay in the package the piece names; before one it
+                // may change the package or the repository.
+                let joined = match (shaped(a), shaped(b)) {
+                    (Some(piece), _) if !literal(b) => Some(label::package_of_join(&piece, false, None)),
+                    (_, Some(_)) if !literal(a) => Some(None),
+                    _ => None,
+                };
+                match joined {
+                    Some(Some(package)) => out.packages.push(package),
+                    Some(None) if out.building.is_none() => {
+                        out.building = Some(format!("a label joined at line {}", out.line))
+                    }
+                    _ => {}
+                }
             }
             collect(a, file, loads, out, seen);
             collect(b, file, loads, out, seen);

@@ -102,7 +102,8 @@ pub fn declared(file: &File) -> BuildFile {
                 None => {
                     let mut seen = Written::at(c.line);
                     collect(&a.value, file, &loads, &mut seen, &mut HashSet::new());
-                    (!seen.labels.is_empty() || seen.building.is_some()).then_some("a positional label")
+                    (!seen.labels.is_empty() || seen.building.is_some() || !seen.packages.is_empty())
+                        .then_some("a positional label")
                 }
                 Some(_) => None,
             };
@@ -115,7 +116,9 @@ pub fn declared(file: &File) -> BuildFile {
             };
             let mut seen = Written::at(c.line);
             collect(&a.value, file, &loads, &mut seen, &mut HashSet::new());
-            t.unknown = t.unknown.take().or(seen.building);
+            // A label joined inside a package names some target of it, which a target's labels cannot say.
+            let joined = (!seen.packages.is_empty()).then(|| format!("a label joined at line {}", c.line));
+            t.unknown = t.unknown.take().or(seen.building).or(joined);
             let bare = seen.bare.into_iter().filter(|b| names.contains(b.as_str()));
             for label in seen.labels.into_iter().chain(bare) {
                 if !t.labels.iter().any(|d| d.attr == attr && d.label == label) {
