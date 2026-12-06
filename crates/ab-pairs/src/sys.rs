@@ -397,12 +397,12 @@ pub mod watch {
     }
 
     /// The stacks of `pid` for a few seconds, in a file of the temporary directory (macOS `sample`).
-    fn sample(pid: libc::pid_t) -> Option<PathBuf> {
+    pub(super) fn sample(pid: libc::pid_t) -> Option<PathBuf> {
         if !cfg!(target_os = "macos") {
             return None;
         }
-        let path = std::env::temp_dir().join(format!("ab-stall-{pid}-{}.txt", std::process::id()));
-        let ok = std::process::Command::new("/usr/bin/sample")
+        let path = std::env::temp_dir().join(format!("ab-stacks-{pid}-{}.txt", std::process::id()));
+        let mut sampler = std::process::Command::new("/usr/bin/sample")
             .arg(pid.to_string())
             .arg("3")
             .arg("-file")
@@ -410,10 +410,29 @@ pub mod watch {
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
-            .status()
-            .is_ok_and(|s| s.success());
+            .spawn()
+            .ok()?;
+        // A sampler that hangs (symbols of a huge binary, a stuck task port) or a Ctrl+C gives up the stacks, never
+        // the timeout or the kill they come before.
+        let t = Instant::now();
+        let ok = loop {
+            match sampler.try_wait() {
+                Ok(Some(status)) => break status.success(),
+                Ok(None) if t.elapsed() < SAMPLE_DEADLINE && !super::INTERRUPTED.load(super::Ordering::SeqCst) => {
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+                _ => {
+                    let _ = sampler.kill();
+                    let _ = sampler.wait();
+                    break false;
+                }
+            }
+        };
         (ok && path.is_file()).then_some(path)
     }
+
+    /// How long `sample` waits for the sampler: its 3 s and the symbols of the report.
+    const SAMPLE_DEADLINE: Duration = Duration::from_secs(30);
 }
 
 #[cfg(not(unix))]
@@ -522,7 +541,7 @@ pub fn counts_instructions() -> bool {
 }
 
 /// Run an untimed child (a suite's query) to its end with captured output, killed after `timeout`: a hung answer
-/// fails the suite instead of stalling it. Ctrl+C ends the wait too.
+/// fails the suite instead of stalling it, and says where it was (`TimedOut::stacks`). Ctrl+C ends the wait too.
 pub fn run_within(cmd: &mut Command, timeout: Duration) -> Result<Run> {
     let counting = counters::Counting::arm(cmd);
     let mut p = Piped::spawn(cmd)?;
@@ -542,10 +561,13 @@ pub fn run_within(cmd: &mut Command, timeout: Duration) -> Result<Run> {
             break;
         }
         if p.start.elapsed() > timeout || INTERRUPTED.load(Ordering::SeqCst) {
+            // A child past its timeout is sampled before the kill, still our unreaped child: the error says where it
+            // hung, which a rerun that answers in seconds cannot tell.
+            let stacks = if INTERRUPTED.load(Ordering::SeqCst) { None } else { stacks_of(pid) };
             let _ = p.child.kill();
             let _ = p.child.wait();
             check_interrupt()?;
-            return Err(TimedOut { what: format!("{cmd:?}"), seconds: timeout.as_secs_f64() }.into());
+            return Err(TimedOut { what: format!("{cmd:?}"), seconds: timeout.as_secs_f64(), stacks }.into());
         }
         std::thread::sleep(Duration::from_millis(2));
     }
@@ -610,12 +632,60 @@ fn exit_code(status: std::process::ExitStatus) -> i32 {
 pub struct TimedOut {
     pub what: String,
     pub seconds: f64,
+    /// Where the child was when its time ran out, where the platform samples a process (`stacks_of`).
+    pub stacks: Option<Stacks>,
+}
+
+/// The stacks of a process sampled for a few seconds: the report's file and the leaf frames it counted most.
+#[derive(Debug, Clone)]
+pub struct Stacks {
+    pub path: std::path::PathBuf,
+    /// The first lines of the report's "Sort by top of stack": each leaf frame with the samples it was on top in,
+    /// threads waiting for work (`__psynch_cvwait`) beside the one that hangs or spins.
+    pub top: Vec<String>,
 }
 
 impl std::fmt::Display for TimedOut {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{} did not finish in {} s", self.what, self.seconds)
+        write!(f, "{} did not finish in {} s", self.what, self.seconds)?;
+        if let Some(s) = &self.stacks {
+            write!(f, "; its stacks then: {}, on top most often:", s.path.display())?;
+            for line in &s.top {
+                write!(f, "\n  {line}")?;
+            }
+        }
+        Ok(())
     }
+}
+
+/// The stacks of `pid`, our unreaped child (`watch::sample`, macOS `sample`); None elsewhere or when it fails.
+fn stacks_of(pid: u32) -> Option<Stacks> {
+    #[cfg(unix)]
+    {
+        // How many leaf frames a `TimedOut` names.
+        const TOP_FRAMES: usize = 12;
+        let path = watch::sample(pid as libc::pid_t)?;
+        let top = top_of_stack(&std::fs::read_to_string(&path).unwrap_or_default(), TOP_FRAMES);
+        Some(Stacks { path, top })
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = pid;
+        None
+    }
+}
+
+/// The first `n` frames of a `sample` report's "Sort by top of stack" section, their spacing collapsed.
+#[cfg(unix)]
+fn top_of_stack(report: &str, n: usize) -> Vec<String> {
+    report
+        .lines()
+        .skip_while(|l| !l.starts_with("Sort by top of stack"))
+        .skip(1)
+        .take_while(|l| !l.trim().is_empty())
+        .take(n)
+        .map(|l| l.split_whitespace().collect::<Vec<_>>().join(" "))
+        .collect()
 }
 
 impl std::error::Error for TimedOut {}
@@ -1200,6 +1270,27 @@ mod tests {
         assert_eq!(ticks(&mut Clock::new(ms(1000)), working), Some(12), "working until tick 8");
         let starting = &mut |i: u64| (1..=i.min(6)).map(|p| (p as libc::pid_t, at(0, 0))).collect();
         assert_eq!(ticks(&mut Clock::new(ms(1000)), starting), Some(10), "starting a child until tick 6");
+    }
+
+    /// A child past its timeout is killed, and the error names the leaf frames its stacks were on most where the
+    /// platform samples a process (macOS); the report's section is read up to its blank line.
+    #[cfg(unix)]
+    #[test]
+    fn a_child_past_its_timeout_says_where_it_was() {
+        let err = run_within(Command::new("perl").args(["-e", "while (1) {}"]), Duration::from_secs(1)).unwrap_err();
+        let timed = err.downcast_ref::<TimedOut>().unwrap_or_else(|| panic!("{err:#}"));
+        assert!(err.to_string().contains("did not finish in 1 s"), "{err}");
+        if cfg!(target_os = "macos") {
+            let stacks = timed.stacks.as_ref().unwrap_or_else(|| panic!("macOS samples a process: {err}"));
+            assert!(!stacks.top.is_empty() && err.to_string().contains(&stacks.top[0]), "{err}");
+            let _ = std::fs::remove_file(&stacks.path);
+        } else {
+            assert!(timed.stacks.is_none(), "{err}");
+        }
+        let report = "Call graph:\n    9 Thread_1\n\nSort by top of stack, same collapsed (when >= 5):\n        __psynch_cvwait  (in libsystem_kernel.dylib)        2620\n        spin  (in accio) + 4        655\n\nBinary Images:\n";
+        assert_eq!(super::top_of_stack(report, 12), ["__psynch_cvwait (in libsystem_kernel.dylib) 2620", "spin (in accio) + 4 655"]);
+        assert_eq!(super::top_of_stack(report, 1).len(), 1);
+        assert!(super::top_of_stack("Sort by top of stack, same collapsed (when >= 5):\n\nBinary Images:\n", 12).is_empty());
     }
 
     /// A stall kills the tree it listed, the root and its descendants, and no process whose start is not the one
