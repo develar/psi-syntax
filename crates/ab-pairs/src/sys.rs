@@ -72,8 +72,14 @@ fn run_watched(cmd: &mut Command, window: Option<Duration>) -> Result<Run> {
     let mut p = Piped::spawn(cmd)?;
     let counters = counting.started();
     let watch = window.map(|w| watch::Watch::start(p.child.id(), w));
-    let waited = wait_with_usage(&mut p.child, counters);
+    // The child stays unreaped until the watch has stopped: a zombie of ours keeps its pid, so a kill the watch sends
+    // while it samples never reaches another process that took the pid (#2155). `wait_with_usage` reaps it after.
+    #[cfg(unix)]
+    let exited = exited_unreaped(p.child.id() as libc::pid_t, ExitWait::Block);
     let stalled = watch.and_then(watch::Watch::stop);
+    let waited = wait_with_usage(&mut p.child, counters);
+    #[cfg(unix)]
+    exited.context("waitid")?;
     let (code, cpu, max_rss_bytes, counted) = waited?;
     if let Some(stall) = stalled {
         let run = p.finish(code);
@@ -251,15 +257,12 @@ pub mod watch {
             let tree = tree(root);
             let wall = last.elapsed();
             last = Instant::now();
-            if clock.tick(wall, root, tree.iter().filter_map(|&pid| Some((pid, reading(pid)?)))) {
+            if clock.tick(wall, root, tree.iter().filter_map(|&(pid, _)| Some((pid, reading(pid)?)))) {
                 if !running(root) {
                     return None;
                 }
                 let stacks = sample(root);
-                for &pid in tree.iter().rev() {
-                    // SAFETY: SIGKILL to a process of the child's tree, the root unreaped (`running`).
-                    unsafe { libc::kill(pid, libc::SIGKILL) };
-                }
+                kill_listed(&tree);
                 return Some(Stall { window, processes: tree.len(), stacks });
             }
         }
@@ -270,16 +273,50 @@ pub mod watch {
         !super::exited_unreaped(pid, super::ExitWait::Poll).unwrap_or(true)
     }
 
-    /// `root` and its descendants, parents first.
-    fn tree(root: libc::pid_t) -> Vec<libc::pid_t> {
-        let mut out = vec![root];
+    /// SIGKILL to each process of `tree` (`tree`: listed with its start), children first, while it is still the
+    /// process listed. A descendant listed before the seconds of `sample` may have exited since and left its pid to
+    /// another process of the user; the root stays a zombie of ours until the watch stops (`run_watched`), and is
+    /// checked the same way all the same (#2155).
+    pub(super) fn kill_listed(tree: &[(libc::pid_t, Option<u64>)]) {
+        for &(pid, started) in tree.iter().rev() {
+            if started.is_some_and(|s| start(pid) == Some(s)) {
+                // SAFETY: SIGKILL to a process whose start is the one listed with its pid.
+                unsafe { libc::kill(pid, libc::SIGKILL) };
+            }
+        }
+    }
+
+    /// `root` and its descendants, parents first, each with its start (`start`) as it was listed: the identity a
+    /// signal checks again, since a pid that exits is free for reuse.
+    pub(super) fn tree(root: libc::pid_t) -> Vec<(libc::pid_t, Option<u64>)> {
+        let mut out = vec![(root, start(root))];
         let mut i = 0;
         while i < out.len() && out.len() < 4096 {
-            let kids = children(out[i]);
-            out.extend(kids.into_iter().filter(|k| *k > 0));
+            let kids = children(out[i].0);
+            out.extend(kids.into_iter().filter(|k| *k > 0).map(|k| (k, start(k))));
             i += 1;
         }
         out
+    }
+
+    /// When `pid` started (Mach's absolute time on macOS, `ri_proc_start_abstime`; clock ticks since boot on Linux):
+    /// with the pid, the identity of a process, the rule of `accio_platform::process_image` (this crate links no accio
+    /// crate). None for a process gone or not inspectable.
+    #[cfg(target_os = "macos")]
+    pub(super) fn start(pid: libc::pid_t) -> Option<u64> {
+        rusage(pid).map(|ri| ri.ri_proc_start_abstime)
+    }
+
+    /// Field 22 of `/proc/<pid>/stat`, after the command's closing parenthesis.
+    #[cfg(target_os = "linux")]
+    pub(super) fn start(pid: libc::pid_t) -> Option<u64> {
+        let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+        stat.rsplit_once(')')?.1.split_whitespace().nth(22 - 3)?.parse().ok()
+    }
+
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    pub(super) fn start(_: libc::pid_t) -> Option<u64> {
+        None
     }
 
     #[cfg(target_os = "macos")]
@@ -319,15 +356,19 @@ pub mod watch {
             let ok = unsafe { libc::mach_timebase_info(&mut tb) } == libc::KERN_SUCCESS && tb.denom != 0;
             if ok { (u64::from(tb.numer), u64::from(tb.denom)) } else { (1, 1) }
         });
+        let ri = rusage(pid)?;
+        let ns = u128::from(ri.ri_runnable_time) * u128::from(numer) / u128::from(denom);
+        Some(Reading { work: ri.ri_instructions, runnable: Duration::from_nanos(u64::try_from(ns).unwrap_or(u64::MAX)) })
+    }
+
+    /// The resource usage of `pid` as `proc_pid_rusage` gives it (`RUSAGE_INFO_V4`), None for a process gone.
+    #[cfg(target_os = "macos")]
+    fn rusage(pid: libc::pid_t) -> Option<libc::rusage_info_v4> {
         // SAFETY: a zeroed rusage_info_v4 is valid; proc_pid_rusage writes one of its flavor into it.
         let mut ri: libc::rusage_info_v4 = unsafe { std::mem::zeroed() };
         let r =
             unsafe { libc::proc_pid_rusage(pid, libc::RUSAGE_INFO_V4, (&mut ri as *mut libc::rusage_info_v4).cast()) };
-        let ns = u128::from(ri.ri_runnable_time) * u128::from(numer) / u128::from(denom);
-        (r == 0).then(|| Reading {
-            work: ri.ri_instructions,
-            runnable: Duration::from_nanos(u64::try_from(ns).unwrap_or(u64::MAX)),
-        })
+        (r == 0).then_some(ri)
     }
 
     /// utime + stime of `/proc/<pid>/stat`, in clock ticks, and the time runnable: the CPU and run-queue times of
@@ -1159,6 +1200,49 @@ mod tests {
         assert_eq!(ticks(&mut Clock::new(ms(1000)), working), Some(12), "working until tick 8");
         let starting = &mut |i: u64| (1..=i.min(6)).map(|p| (p as libc::pid_t, at(0, 0))).collect();
         assert_eq!(ticks(&mut Clock::new(ms(1000)), starting), Some(10), "starting a child until tick 6");
+    }
+
+    /// A stall kills the tree it listed, the root and its descendants, and no process whose start is not the one
+    /// listed with its pid: a pid gone and taken by another process keeps that process alive (#2155).
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[test]
+    fn a_stall_kills_the_tree_it_listed_and_no_pid_taken_since() {
+        use watch::{kill_listed, start, tree};
+        // Dead: gone, or a zombie its new parent has not reaped (a Linux container without an init reaps none).
+        let dead = |pid: libc::pid_t| {
+            let zombie = || {
+                std::fs::read_to_string(format!("/proc/{pid}/stat"))
+                    .is_ok_and(|s| s.rsplit_once(')').is_some_and(|(_, rest)| rest.split_whitespace().next() == Some("Z")))
+            };
+            let t = Instant::now();
+            while start(pid).is_some() && !zombie() && t.elapsed() < Duration::from_secs(5) {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            start(pid).is_none() || zombie()
+        };
+        // A root and its descendant, both listed.
+        let mut root = Command::new("sh").args(["-c", "sleep 30; :"]).spawn().unwrap();
+        let rpid = root.id() as libc::pid_t;
+        let t = Instant::now();
+        let mut listed = tree(rpid);
+        while listed.len() < 2 && t.elapsed() < Duration::from_secs(5) {
+            std::thread::sleep(Duration::from_millis(10));
+            listed = tree(rpid);
+        }
+        assert_eq!(listed.len(), 2, "{listed:?}");
+        assert!(listed.iter().all(|(_, s)| s.is_some()), "{listed:?}");
+        // Another process under a listed pid: the same pid with another start.
+        let mut other = Command::new("sleep").arg("30").spawn().unwrap();
+        let opid = other.id() as libc::pid_t;
+        let not_it = [(opid, start(opid).map(|s| s + 1)), (opid, None)];
+        kill_listed(&not_it);
+        std::thread::sleep(Duration::from_millis(100));
+        assert!(other.try_wait().unwrap().is_none(), "a pid listed with another start or none lives");
+        kill_listed(&listed);
+        assert!(root.wait().unwrap().code().is_none(), "the root is killed by a signal");
+        assert!(dead(listed[1].0), "the descendant is killed");
+        other.kill().unwrap();
+        other.wait().unwrap();
     }
 
     /// A tree that works in a child, its root only waiting (`cargo` on `rustc`), runs past the window to its end.
