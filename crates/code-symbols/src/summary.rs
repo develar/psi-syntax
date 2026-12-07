@@ -295,7 +295,12 @@ pub struct Reference {
     /// with no extension between, for `this`). A parameter of a primary constructor has its type only in the initializers
     /// of the class, not in a function or an accessor, and a destructuring declaration none. `None` when the name is an
     /// operand of a Kotlin `is`, `!is` or `as` (a `when` subject with an `is` branch) or a Java `instanceof` or cast in
-    /// its scope or function: a smart cast may give it another type
+    /// its scope or function: a smart cast may give it another type. In C#, of a local or a parameter likewise. In Rust,
+    /// of a method call whose receiver is the whole name of a parameter or of a `let` with a type, the path as written
+    /// without `&`, `&mut`, a lifetime and the type arguments (`[crate_a, table, Table]` of
+    /// `parts: &crate_a::table::Table`); `None` for `impl Trait`, `dyn Trait`, a slice or a tuple, a path with
+    /// `Self`, a primitive, a path whose first name a scope binds (a type parameter, a local item or `use`), a name that
+    /// a later binding without a type hides, and a field (`self.x`)
     pub receiver_type: Option<Vec<u32>>,
     /// The `receiver_type` is the type a constructor call gave its local or property (`value_constructed`)
     pub receiver_constructed: bool,

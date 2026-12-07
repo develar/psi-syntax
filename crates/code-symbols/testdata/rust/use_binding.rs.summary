@@ -21,6 +21,6 @@ Function owner_of in - Public TopLevel 10-15 @10 (lanes: _) `fn owner_of ( lanes
 @6 ^serde.Serialize
 @8 ^alloc
 @10 :ControlOwner :HashMap :Id :Lane :Option
-@11 Id Id.default() ?.entry(self,_)
+@11 Id Id.default() <HashMap>.entry(self,_)
 @12 ControlOwner Entry Entry.Occupied Some(_) ControlOwner.from(_) ?.get(self)
 @13 Entry None Entry.Vacant

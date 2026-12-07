@@ -30,6 +30,10 @@
 //! - **Calls**: the callee of a call of a path (`f(a)`, `Type::f(x, a)`) and of a method (`x.f(a)`) has the arguments
 //!   as its `Shape::Call`, a method call with `method`: its receiver fills the `self` of the callee. A macro is no call,
 //!   nor is a call of a field (`(self.f)(a)`).
+//! - **Receiver types**: a method call whose receiver is the whole name of a parameter or of a `let` with a type has
+//!   that type as its `receiver_type` (`declared_type`): `[crate_a, table, Table]` of `parts.part(…)` after
+//!   `parts: &crate_a::table::Table`. A later binding of the name without a type hides it, and a field (`self.x`)
+//!   or another expression has none.
 //! - **Signatures**: a function has the parameters of its list as its `signature`, without the `self` of a method
 //!   (`member` says it is there), each named by its pattern when that is one name (else `_`), of no type
 //!   (`Parameter::type_ref`), the `...` of a function of an `extern` block a vararg. A function a macro declares has none.
@@ -44,7 +48,7 @@ use super::{CONTEXTUAL_KEYWORDS, Lines, PRIMITIVES, is_callee, is_outer_doc, lea
 use crate::summary::{
     Argument, DeclKind, Declaration, FileSummary, LineSpan, MemberKind, Parameter, Reach, Role, Shape, Signature,
 };
-use crate::summary_builder::{Bindings, SummaryBuilder, blank_declaration, end_line};
+use crate::summary_builder::{Bindings, SummaryBuilder, Typed, blank_declaration, end_line};
 use rust_syntax::ra_ap_syntax::ast::{HasArgList as _, HasName as _};
 use rust_syntax::ra_ap_syntax::{
     AstNode, NodeOrToken, SyntaxElement, SyntaxError, SyntaxKind as K, SyntaxNode, SyntaxToken, WalkEvent, ast,
@@ -532,8 +536,62 @@ impl<'t> Walk<'t> {
             return;
         }
         let at = self.frames[frame].pattern.unwrap_or(frame);
+        let type_path = self.declared_type(node);
         let id = self.out.intern(text);
-        self.bindings.bind_later(at, id, None);
+        self.bindings.bind_later(at, id, type_path);
+    }
+
+    /// The type of the name `node` when its pattern is the whole pattern of a parameter or of a `let` with a type: the
+    /// path as written, without `&`, `&mut`, a lifetime and the type arguments (`[a, b, T]` of `&'a a::b::T<U>`); none
+    /// for another type (`impl Trait`, `dyn Trait`, a slice, a tuple), a path with `Self`, a primitive, or a path whose
+    /// first name a scope binds (a type parameter, a local item or `use`)
+    fn declared_type(&mut self, node: &SyntaxNode) -> Option<Typed> {
+        let pattern = node.parent()?;
+        let holder = pattern.parent()?;
+        let (whole, declared) = match holder.kind() {
+            K::PARAM => {
+                let parameter = ast::Param::cast(holder)?;
+                (parameter.pat()?.syntax() == &pattern, parameter.ty()?)
+            }
+            K::LET_STMT => {
+                let statement = ast::LetStmt::cast(holder)?;
+                (statement.pat()?.syntax() == &pattern, statement.ty()?)
+            }
+            _ => return None,
+        };
+        if !whole {
+            return None;
+        }
+        let mut declared = declared;
+        let path = loop {
+            match declared {
+                ast::Type::RefType(reference) => declared = reference.ty()?,
+                ast::Type::ParenType(inner) => declared = inner.ty()?,
+                ast::Type::PathType(path) => break path.path()?,
+                _ => return None,
+            }
+        };
+        let segments = self.path_segments(path.syntax())?;
+        let first = *segments.first()?;
+        let bound = self.out.name_id(first).is_some_and(|it| self.bindings.is_bound(it));
+        if bound || segments.contains(&"Self") || (segments.len() == 1 && PRIMITIVES.contains(&first)) {
+            return None;
+        }
+        Some(Typed { path: self.out.ids(&segments), constructed: false })
+    }
+
+    /// The binding of the receiver `expression` of a method call when it is a bound name with a declared type: its
+    /// serial and its type
+    fn typed_receiver(&self, expression: &ast::Expr) -> Option<(u32, Typed)> {
+        let ast::Expr::PathExpr(path) = expression else { return None };
+        let path = path.path()?;
+        if path.qualifier().is_some() {
+            return None;
+        }
+        let name = path.segment()?.name_ref()?.ident_token()?;
+        let id = self.out.name_id(self.slice(name.text_range()))?;
+        let binding = self.bindings.binding(id)?;
+        Some((binding.serial, binding.type_path.clone()?))
     }
 
     fn name_ref(&mut self, node: &SyntaxNode) {
@@ -552,10 +610,15 @@ impl<'t> Walk<'t> {
             }
             K::METHOD_CALL_EXPR => {
                 let Some(call) = ast::MethodCallExpr::cast(parent) else { return };
+                let typed = call.receiver().and_then(|it| self.typed_receiver(&it));
                 let receiver = call.receiver().map(|it| it.syntax().clone());
                 let qualifier = self.qualifier_of(receiver);
                 let shape = self.call_shape(call.arg_list(), true);
-                self.call_reference(text, line, Some(qualifier), shape);
+                if let (Some(index), Some((serial, type_path))) =
+                    (self.call_reference(text, line, Some(qualifier), shape), typed)
+                {
+                    self.out.bound_receiver(index, serial, type_path);
+                }
             }
             // the field of a struct expression or pattern, which `field` reads
             K::RECORD_EXPR_FIELD | K::RECORD_PAT_FIELD => {}
@@ -605,11 +668,17 @@ impl<'t> Walk<'t> {
         }
     }
 
-    /// The reference of a callee, with the shape of its arguments
-    fn call_reference(&mut self, name: &'t str, line: u32, qualifier: Option<Vec<u32>>, shape: Option<u32>) {
-        if let Some(index) = self.reference(name, line, Role::Call, qualifier) {
-            self.out.references[index].shape = shape;
-        }
+    /// The reference of a callee, with the shape of its arguments; its index
+    fn call_reference(
+        &mut self,
+        name: &'t str,
+        line: u32,
+        qualifier: Option<Vec<u32>>,
+        shape: Option<u32>,
+    ) -> Option<usize> {
+        let index = self.reference(name, line, Role::Call, qualifier)?;
+        self.out.references[index].shape = shape;
+        Some(index)
     }
 
     /// The interned `Shape::Call` of the arguments `list`, of a method call (`method`) or of a path

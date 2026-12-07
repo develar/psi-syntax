@@ -163,3 +163,49 @@ fn deep_nesting_is_summarized_on_a_small_stack() {
     });
     thread.unwrap().join().unwrap();
 }
+
+/// A method call on the whole name of a parameter or of a `let` with a type has that type as its receiver, without
+/// `&`, `&mut`, a lifetime and the type arguments; another type, a part of a pattern, a later binding without a type
+/// and a field give none
+#[test]
+fn a_method_call_on_a_typed_name_has_the_type_of_its_receiver() {
+    let source = b"use crate_a::table::Table;
+
+fn status<'a, T: Ops>(parts: &'a crate_a::table::Table, ops: T, rows: &mut Vec<u8>, other: &Self) {
+    parts.part(\"status\");
+    ops.apply();
+    rows.clear();
+    other.merge();
+    let state: Table = load();
+    state.cells();
+    let shown = parts;
+    shown.render();
+    let parts = make();
+    parts.after();
+    let (pair, _): (Pair, u8) = load();
+    pair.left();
+    let reader: impl Read = open();
+    reader.next_line();
+    let text: &str = \"\";
+    text.trim_start();
+}
+
+fn closure() {
+    let apply = |item: crate::model::Item| item.price();
+    self.field.reset();
+}
+";
+    let summary = summarize(Language::Rust, source);
+    assert_eq!(refs(&summary, "part"), ["4 <crate_a.table.Table>.part(self,Text)"]);
+    assert_eq!(refs(&summary, "apply"), ["5 ?.apply(self)"], "a type parameter");
+    assert_eq!(refs(&summary, "clear"), ["6 <Vec>.clear(self)"], "without `&mut` and the type arguments");
+    assert_eq!(refs(&summary, "merge"), ["7 ?.merge(self)"], "`Self`");
+    assert_eq!(refs(&summary, "cells"), ["9 <Table>.cells(self)"], "a `let` with a type");
+    assert_eq!(refs(&summary, "render"), ["11 ?.render(self)"], "a `let` without a type");
+    assert_eq!(refs(&summary, "after"), ["13 ?.after(self)"], "a later binding without a type hides the parameter");
+    assert_eq!(refs(&summary, "left"), ["15 ?.left(self)"], "a part of a pattern");
+    assert_eq!(refs(&summary, "next_line"), ["17 ?.next_line(self)"], "`impl Trait`");
+    assert_eq!(refs(&summary, "trim_start"), ["19 ?.trim_start(self)"], "a primitive");
+    assert_eq!(refs(&summary, "price"), ["23 <crate.model.Item>.price(self)"], "a parameter of a closure");
+    assert_eq!(refs(&summary, "reset"), ["24 self.field.reset(self)"], "a field");
+}
