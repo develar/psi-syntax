@@ -1584,6 +1584,7 @@ dependencies = [
  "psi-builder",
  "ruff_python_ast",
  "ruff_python_parser",
+ "ruff_python_stdlib",
  "ruff_text_size",
 ]
 
@@ -1941,6 +1942,16 @@ dependencies = [
  "thin-vec",
  "unicode-ident",
  "unicode-normalization",
+]
+
+[[package]]
+name = "ruff_python_stdlib"
+version = "0.0.22"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6a11a6056032b87ab0780d65e30fc8f275800117320698baf94484e1dca1c55a"
+dependencies = [
+ "bitflags",
+ "unicode-ident",
 ]
 
 [[package]]
