@@ -1118,7 +1118,23 @@ pub fn catch_interrupt() {
     }
 }
 
-/// Fails once Ctrl+C was pressed: the waits of a scene check it between their sleeps.
+/// SIGTERM and SIGHUP stop this process as Ctrl+C does (`catch_interrupt`): a `timeout`, a closed terminal or a
+/// harness that ends a command lets its restores and the state it holds (a run on a host, a ticket) go first.
+pub fn catch_terminate() {
+    #[cfg(unix)]
+    {
+        extern "C" fn on_terminate(_: libc::c_int) {
+            INTERRUPTED.store(true, Ordering::SeqCst);
+        }
+        for signal in [libc::SIGTERM, libc::SIGHUP] {
+            // SAFETY: the handler only stores an atomic.
+            unsafe { libc::signal(signal, on_terminate as *const () as libc::sighandler_t) };
+        }
+    }
+}
+
+/// Fails once Ctrl+C was pressed, or SIGTERM or SIGHUP came (`catch_terminate`): the waits of a scene check it between
+/// their sleeps.
 pub fn check_interrupt() -> Result<()> {
     if INTERRUPTED.load(Ordering::SeqCst) {
         bail!("interrupted");
