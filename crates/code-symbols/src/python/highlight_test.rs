@@ -290,25 +290,14 @@ fn a_deep_nesting_takes_no_stack_of_the_caller() {
     assert_eq!(highlight_on_a_worker(format!("x = {}0\n", "lambda: ".repeat(40_000))), None);
 }
 
-/// A `\N{` scans for its `}` within the longest name, so a string of unclosed ones takes linear time
+/// A `\N{` scans for its `}` within the longest name: a `}` past that window is not found, so a string of unclosed
+/// ones takes linear time (`linearity::a_string_of_unclosed_name_escapes_takes_linear_time` times it)
 #[test]
 fn an_unclosed_name_escape_scans_a_bounded_window() {
     assert_eq!(escape_length(b"\\N{BULLET}x", false), Some(10));
     let long = format!("\\N{{{}}}", "A".repeat(1_000));
     assert_eq!(escape_length(long.as_bytes(), false), None, "no name is 1 000 bytes long");
-    let unclosed = |count: usize| format!("x = \"{}\"\n", "\\N{".repeat(count));
-    let cost = |count: usize| {
-        let text = unclosed(count);
-        (0..3)
-            .map(|_| {
-                let started = std::time::Instant::now();
-                assert!(highlight(Grammar::Python, &text).is_some());
-                started.elapsed()
-            })
-            .min()
-            .unwrap()
-    };
-    assert_linear(cost, "escapes");
+    assert!(highlight(Grammar::Python, &format!("x = \"{}\"\n", "\\N{".repeat(1_000))).is_some());
 }
 
 #[test]
@@ -455,25 +444,50 @@ fn the_docformat_is_read_from_its_first_word_and_an_unpacked_target() {
     assert_eq!(style_at("\"\"\":param\u{b2} :param\u{e9}\"\"\"\n", ":param", 1), DOC, "a letter is one");
 }
 
-/// Many tags in a string with no escape take linear time: the escapes of a token are scanned once
-#[test]
-fn many_tags_in_a_string_take_linear_time() {
-    let cost = |count: usize| {
-        let text = format!("\"\"\"{}\"\"\"\n", ":param x ".repeat(count));
-        let started = std::time::Instant::now();
-        highlight(Grammar::Python, &text).unwrap();
-        started.elapsed()
-    };
-    assert_linear(cost, "tags");
-}
+/// The tests that time the highlighting: a loaded host's clock fails them, so they are the heavy set's
+/// (`test(/::linearity::/)` of `.config/nextest.toml`), which CI runs where a push changes `psi-syntax/crates/`.
+mod linearity {
+    use super::*;
 
-/// Asserts that `cost` of 100 000 pieces is within three times its cost of 50 000 (times `PSI_SYNTAX_TIME_SCALE` on a
-/// slow host)
-fn assert_linear(cost: impl Fn(usize) -> std::time::Duration, pieces: &str) {
-    let slack: u32 = std::env::var("PSI_SYNTAX_TIME_SCALE").ok().and_then(|it| it.parse().ok()).unwrap_or(1);
-    let (single, double) = (cost(50_000), cost(100_000));
-    assert!(
-        double < single * (3 * slack) + std::time::Duration::from_millis(20 * u64::from(slack)),
-        "{single:?} for 50 000 {pieces}, {double:?} for 100 000"
-    );
+    /// A string of unclosed `\N{` takes linear time: each scans a bounded window
+    /// (`an_unclosed_name_escape_scans_a_bounded_window`)
+    #[test]
+    fn a_string_of_unclosed_name_escapes_takes_linear_time() {
+        let unclosed = |count: usize| format!("x = \"{}\"\n", "\\N{".repeat(count));
+        let cost = |count: usize| {
+            let text = unclosed(count);
+            (0..3)
+                .map(|_| {
+                    let started = std::time::Instant::now();
+                    assert!(highlight(Grammar::Python, &text).is_some());
+                    started.elapsed()
+                })
+                .min()
+                .unwrap()
+        };
+        assert_linear(cost, "escapes");
+    }
+
+    /// Many tags in a string with no escape take linear time: the escapes of a token are scanned once
+    #[test]
+    fn many_tags_in_a_string_take_linear_time() {
+        let cost = |count: usize| {
+            let text = format!("\"\"\"{}\"\"\"\n", ":param x ".repeat(count));
+            let started = std::time::Instant::now();
+            highlight(Grammar::Python, &text).unwrap();
+            started.elapsed()
+        };
+        assert_linear(cost, "tags");
+    }
+
+    /// Asserts that `cost` of 100 000 pieces is within three times its cost of 50 000 (times `PSI_SYNTAX_TIME_SCALE`
+    /// on a slow host)
+    fn assert_linear(cost: impl Fn(usize) -> std::time::Duration, pieces: &str) {
+        let slack: u32 = std::env::var("PSI_SYNTAX_TIME_SCALE").ok().and_then(|it| it.parse().ok()).unwrap_or(1);
+        let (single, double) = (cost(50_000), cost(100_000));
+        assert!(
+            double < single * (3 * slack) + std::time::Duration::from_millis(20 * u64::from(slack)),
+            "{single:?} for 50 000 {pieces}, {double:?} for 100 000"
+        );
+    }
 }
