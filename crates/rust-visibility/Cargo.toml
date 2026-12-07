@@ -1,0 +1,22 @@
+[package]
+name = "rust-visibility"
+description = "Who sees a Rust item or use from outside its module: the rule every consumer of psi-syntax reads, with no parser below it (accio's decision 2026-12-08-rust-visibility-crate)"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.98"
+license = "Apache-2.0"
+repository = "https://github.com/JetBrains/accio"
+publish = false
+
+[dependencies]
+# A record of accio's index holds a visibility (`accio-extract`'s `ImportRef`, `RawSymbol`).
+serde = { version = "1.0.228", features = ["derive"], optional = true }
+
+[features]
+serde = ["dep:serde"]
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }

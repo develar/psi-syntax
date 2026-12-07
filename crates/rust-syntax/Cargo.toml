@@ -33,11 +33,13 @@ ra_ap_span = { version = "=0.0.364", optional = true }
 ra_ap_tt = { version = "=0.0.364", optional = true }
 ra_ap_intern = { version = "=0.0.364", optional = true }
 salsa = { version = "0.28.6", default-features = false, optional = true }
-# `visibility::Visibility` in a record or a summary (`serde`): accio's `use` records, the summaries of code-symbols
-serde = { version = "1.0.228", features = ["derive"], optional = true }
+# Who sees an item from outside its module (`visibility::Visibility`): the rule with no parser, which a reader of
+# records links alone; `visibility::of` reads it from a tree.
+rust-visibility = { path = "../rust-visibility" }
 
 [features]
-serde = ["dep:serde"]
+# `visibility::Visibility` in a record or a summary: accio's `use` records, the summaries of code-symbols.
+serde = ["rust-visibility/serde"]
 macros = ["dep:ra_ap_mbe", "dep:ra_ap_syntax-bridge", "dep:ra_ap_span", "dep:ra_ap_tt", "dep:ra_ap_intern", "dep:salsa"]
 
 [lints.rust]
