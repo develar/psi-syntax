@@ -9,7 +9,7 @@
 //! The `oxc_*` crates are re-exported, so a consumer names the AST's types through this crate and builds with its pins.
 
 pub mod recover;
-pub mod tsconfig;
+pub use ::tsconfig;
 
 pub use oxc_allocator;
 pub use oxc_ast;

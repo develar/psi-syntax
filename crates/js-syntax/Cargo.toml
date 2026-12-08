@@ -12,6 +12,9 @@ publish = false
 [dependencies]
 memchr = "2"
 psi-builder = { path = "../psi-builder" }
+# A project's configuration (`tsconfig.json`, `jsconfig.json`) as tsc reads it: a file format with no parser below it,
+# re-exported as `js_syntax::tsconfig` (accio's decision 2026-12-08-tsconfig-crate).
+tsconfig = { path = "../tsconfig" }
 # The JavaScript and TypeScript parser and its arena AST, exact: oxc publishes a breaking 0.x every week. No
 # `regular_expression` feature: a pattern's own syntax is no fact a reader of the file needs.
 oxc_allocator = "=0.160.0"
