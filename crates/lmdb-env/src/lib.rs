@@ -59,8 +59,13 @@ const FULL: f64 = 0.75;
 /// never writes this key to the first table.
 const CLEAR_MARK: &[u8] = b"\0lmdb-env.clear";
 
-/// The tables an environment may hold at once: those of the binaries of several versions that run side by side.
-const MAX_TABLES: u32 = 64;
+/// The tables of an environment that the live stores of one process hold at once, LMDB's `maxdbs`. Each table holds a
+/// handle from its open to the drop of its store. Past the last handle, LMDB fails each open of a table
+/// (`MDB_DBS_FULL`), even of a table that the file holds. The file holds any count of tables: a clear drops them one
+/// at a time (`Store::clear`). Accio's blob store holds 76 tables, a table for each kind and language: 4 kinds of 19
+/// languages (`KindStore::open` in accio's `crates/core/src/blobs.rs`). LMDB gives each transaction 49 bytes for each
+/// handle.
+const MAX_TABLES: u32 = 128;
 
 /// The pages a clear writes besides the record of the pages it frees: the paths of the unnamed database and of the
 /// freelist, the meta's, and the mark's transaction after it (`Store::clear`).
@@ -716,6 +721,22 @@ mod tests {
             drop(store);
             let _ = std::fs::remove_dir_all(&dir);
         }
+    }
+
+    /// The stores of one process hold `MAX_TABLES` tables of one environment at once, and the open of one more table
+    /// fails: the handles cap the tables of the process, not the tables of the file.
+    #[test]
+    fn the_stores_of_a_process_hold_max_tables_of_one_environment() {
+        let dir = scratch("handles");
+        let names: Vec<String> = (0..MAX_TABLES).map(|i| format!("kind-{i}")).collect();
+        let tables: Vec<(&str, u32)> = names.iter().map(|n| (n.as_str(), 1)).collect();
+        let (first, second) = tables.split_at(tables.len() / 2);
+        let one = Store::open(&dir, &TEST, first, &[]).unwrap();
+        let two = Store::open(&dir, &TEST, second, &[]).unwrap();
+        let past = Store::open(&dir, &TEST, &[("past", 1)], &[]);
+        assert!(past.is_err_and(|e| e.contains("MDB_DBS_FULL")), "a table past the handles does not open");
+        drop((one, two));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
