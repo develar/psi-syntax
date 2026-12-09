@@ -119,7 +119,37 @@ pub fn expand_statements(rules: &Rules, call: &ast::MacroCall, origin: Origin<'_
     expand_as(rules, call, origin, budget, TopEntryPoint::MacroStmts)
 }
 
-fn expand_as(rules: &Rules, call: &ast::MacroCall, origin: Origin<'_>, budget: usize, entry: TopEntryPoint) -> Result<Expansion, Refused> {
+/// `expand`, but none, the expansion not parsed, where no token at its top level (outside every bracket of it)
+/// satisfies `top` (its text and the text of the token before it at the top level): a consumer that reads only what
+/// such a token begins (an item macro's `mod`) skips the parse of an expansion that holds none.
+pub fn expand_if(rules: &Rules, call: &ast::MacroCall, origin: Origin<'_>, budget: usize, top: impl Fn(Option<&str>, &str) -> bool) -> Result<Option<Expansion>, Refused> {
+    let (out, tokens) = transcribed(rules, call, origin, budget)?;
+    let mut before: Option<String> = None;
+    let mut holds = false;
+    for (_, at_top, t) in levelled(&out) {
+        let ra_ap_tt::TokenTree::Leaf(leaf) = t else { continue };
+        if !at_top {
+            continue;
+        }
+        let text = match leaf {
+            ra_ap_tt::Leaf::Ident(i) => i.sym.as_str().to_string(),
+            ra_ap_tt::Leaf::Punct(p) => p.char.to_string(),
+            ra_ap_tt::Leaf::Literal(_) => String::new(),
+        };
+        if top(before.as_deref(), &text) {
+            holds = true;
+            break;
+        }
+        before = Some(text);
+    }
+    if !holds {
+        return Ok(None);
+    }
+    parsed_expansion(out, tokens, TopEntryPoint::MacroItems).map(Some)
+}
+
+/// The expansion of a call `call` of `rules` as a token tree, with its tokens; refused past `budget` tokens.
+fn transcribed(rules: &Rules, call: &ast::MacroCall, origin: Origin<'_>, budget: usize) -> Result<(ra_ap_tt::TopSubtree, usize), Refused> {
     let (input, call_site) = input(call, origin).ok_or(Refused::NoMatch)?;
     let db = salsa::DatabaseImpl::default();
     let result = rules.0.expand(&db, &input, |_| (), ra_ap_mbe::MacroCallStyle::FnLike, call_site);
@@ -131,6 +161,16 @@ fn expand_as(rules: &Rules, call: &ast::MacroCall, origin: Origin<'_>, budget: u
     if tokens > budget {
         return Err(Refused::TooLarge);
     }
+    Ok((out, tokens))
+}
+
+fn expand_as(rules: &Rules, call: &ast::MacroCall, origin: Origin<'_>, budget: usize, entry: TopEntryPoint) -> Result<Expansion, Refused> {
+    let (out, tokens) = transcribed(rules, call, origin, budget)?;
+    parsed_expansion(out, tokens, entry)
+}
+
+/// The expansion `out` of `tokens` tokens parsed at `entry`: refused as no list of items, or past `EXPANSION_LEVELS`.
+fn parsed_expansion(out: ra_ap_tt::TopSubtree, tokens: usize, entry: TopEntryPoint) -> Result<Expansion, Refused> {
     let (root, spans) = parsed_as(&out, entry).ok_or(Refused::TooDeep)?;
     if root.children().next().is_none() && root.descendants_with_tokens().any(|e| e.kind() == ra_ap_syntax::SyntaxKind::ERROR) {
         return Err(Refused::NoMatch);
@@ -197,24 +237,12 @@ fn verbatim_as(call: &ast::MacroCall, origin: Origin<'_>, entry: TopEntryPoint) 
 /// become the `;` between statements, each at its comma's span; a comma inside brackets stays.
 fn statements(tt: ra_ap_tt::TopSubtree) -> ra_ap_tt::TopSubtree {
     use ra_ap_tt::{Leaf, Punct, TokenTree};
-    let mut commas: Vec<(usize, Punct)> = Vec::new();
-    // For each bracket open around the token, the tokens of it still to come: a subtree's `len` counts every token
-    // after it that it holds, those of the brackets inside it too, so each token is one of every open bracket's.
-    let mut nested: Vec<usize> = Vec::new();
-    for (i, t) in tt.token_trees().iter_flat_tokens().enumerate() {
-        while nested.last() == Some(&0) {
-            nested.pop();
-        }
-        let top = nested.is_empty();
-        for n in &mut nested {
-            *n -= 1;
-        }
-        match t {
-            TokenTree::Subtree(s) => nested.push(s.usize_len()),
-            TokenTree::Leaf(Leaf::Punct(p)) if p.char == ',' && top => commas.push((i, p)),
-            _ => {}
-        }
-    }
+    let commas: Vec<(usize, Punct)> = levelled(&tt)
+        .filter_map(|(i, top, t)| match t {
+            TokenTree::Leaf(Leaf::Punct(p)) if p.char == ',' && top => Some((i, p)),
+            _ => None,
+        })
+        .collect();
     if commas.is_empty() {
         return tt;
     }
@@ -226,6 +254,27 @@ fn statements(tt: ra_ap_tt::TopSubtree) -> ra_ap_tt::TopSubtree {
         serialized[i + 1] = Leaf::Punct(Punct { char: ';', spacing: p.spacing, span: p.span }).into();
     }
     ra_ap_tt::TopSubtree::from_serialized(serialized)
+}
+
+/// Each token of `tt` below its top subtree, in order: its index in the flat list, whether it is at the top level (in
+/// no bracket of `tt`), and the token.
+fn levelled(tt: &ra_ap_tt::TopSubtree) -> impl Iterator<Item = (usize, bool, ra_ap_tt::TokenTree)> + '_ {
+    // For each bracket open around the token, the tokens of it still to come: a subtree's `len` counts every token
+    // after it that it holds, those of the brackets inside it too, so each token is one of every open bracket's.
+    let mut nested: Vec<usize> = Vec::new();
+    tt.token_trees().iter_flat_tokens().enumerate().map(move |(i, t)| {
+        while nested.last() == Some(&0) {
+            nested.pop();
+        }
+        let top = nested.is_empty();
+        for n in &mut nested {
+            *n -= 1;
+        }
+        if let ra_ap_tt::TokenTree::Subtree(s) = &t {
+            nested.push(s.usize_len());
+        }
+        (i, top, t)
+    })
 }
 
 impl Expansion {
@@ -277,6 +326,22 @@ mod tests {
         let w = one.written(kw.text_range().start());
         assert_eq!((w.from, &src[w.range]), (From::Template, "const"));
         assert_eq!(expand(&rules, &inner, Origin::Expanded(&outer), 3).err(), Some(Refused::TooLarge));
+    }
+
+    /// `expand_if` parses an expansion only where a token at its top level satisfies the test, each with the token
+    /// before it there: one in a bracket of it (an item's body) is not at its top level.
+    #[test]
+    fn an_expansion_is_parsed_only_where_its_top_level_asks() {
+        let src = "macro_rules! m {\n    ($t:ident) => { impl $t { fn f() { g!(); } } };\n    (@m $t:ident) => { pub mod $t; };\n}\nm!(S);\nm!(@m n);\n";
+        let root = crate::parse(src.as_bytes());
+        let rules = Rules::parse(&first::<ast::MacroRules>(&root), Origin::File(From::Template)).unwrap();
+        let calls: Vec<ast::MacroCall> = root.children().filter_map(ast::MacroCall::cast).collect();
+        let writes = |before: Option<&str>, t: &str| t == "mod" || t == "!" && before != Some("#");
+        assert!(expand_if(&rules, &calls[0], Origin::File(From::Input), 10_000, writes).unwrap().is_none(), "a `!` in the impl's body only");
+        let kept = expand_if(&rules, &calls[1], Origin::File(From::Input), 10_000, writes).unwrap().unwrap();
+        assert!(kept.root().descendants().any(|n| ast::Module::cast(n).is_some()), "a `mod` at the top level: parsed");
+        let after = |before: Option<&str>, t: &str| before == Some("impl") && t == "S";
+        assert!(expand_if(&rules, &calls[0], Origin::File(From::Input), 10_000, after).unwrap().is_some(), "the token before, at the top level");
     }
 
     /// An input of items read as written, every token at its byte of the call; an input that is no list of items reads
