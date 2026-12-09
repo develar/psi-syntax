@@ -236,6 +236,19 @@ impl<'t> Names<'t> {
                 return (ReferenceKind::Type, None);
             }
             Some(NodeKind::REFERENCE_EXPRESSION) => {}
+            // `a f b`: an infix call is `a.f(b)` (the Kotlin spec, "Infix function call"), its callee a member call
+            // of the left operand, which no scope of the file binds
+            Some(NodeKind::OPERATION_REFERENCE) => {
+                let left = tree
+                    .parent(parent)
+                    .filter(|&it| self.kind(it) == Some(NodeKind::BINARY_EXPRESSION))
+                    .and_then(|binary| self.parts(binary).next())
+                    .filter(|&it| it != parent);
+                return match left {
+                    Some(left) => (ReferenceKind::MemberCall, Some(self.text_of(left).to_string())),
+                    None => (ReferenceKind::Value, None),
+                };
+            }
             _ => return (ReferenceKind::Value, None),
         }
         if self.in_header(leaf) {

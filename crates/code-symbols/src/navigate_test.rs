@@ -50,6 +50,21 @@ fn finds_a_kotlin_local_a_parameter_that_shadows_a_property_and_a_member_declare
     assert_eq!(at(Grammar::Kotlin, KOTLIN, "add", 0).kind, ReferenceKind::Declaration);
 }
 
+/// `a f b` is `a.f(b)` (the Kotlin spec, "Infix function call"): the callee is a member call of the left operand, as
+/// `.f` after it is, never the local of its name.
+#[test]
+fn a_kotlin_infix_callee_is_a_member_call_of_its_left_operand() {
+    let kotlin = "fun run(to: Int, items: List<Int>) {\n  val pair = items to to\n  val made = make() shl 2\n  val dotted = items.to(to)\n}\n";
+    let infix = at(Grammar::Kotlin, kotlin, "to", 1);
+    assert_eq!((infix.kind, infix.qualifier.as_deref(), infix.local), (ReferenceKind::MemberCall, Some("items"), None));
+    // the right operand is the parameter
+    assert_eq!(local(&at(Grammar::Kotlin, kotlin, "to", 2)), Some((0, 8)));
+    let shl = at(Grammar::Kotlin, kotlin, "shl", 0);
+    assert_eq!((shl.kind, shl.qualifier.as_deref(), shl.local), (ReferenceKind::MemberCall, Some("make()"), None));
+    let dotted = at(Grammar::Kotlin, kotlin, "to", 3);
+    assert_eq!((dotted.kind, dotted.qualifier.as_deref()), (infix.kind, infix.qualifier.as_deref()));
+}
+
 #[test]
 fn finds_a_java_field_a_local_and_tells_a_static_call_by_its_qualifier() {
     let java = "class A {\n  int count;\n  void run(int times) {\n    int left = times;\n    count += left;\n    Math.max(count, 1);\n  }\n}\n";
