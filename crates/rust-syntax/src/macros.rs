@@ -29,6 +29,9 @@ pub enum From {
     Input,
     /// A macro's template (`const` of `$vis const $name: u32`): the definition's text, not the call's.
     Template,
+    /// A macro's template read from text that is not the file's (another file's definition): its range is a byte of
+    /// that text, none of the file's.
+    Foreign,
 }
 
 impl From {
@@ -36,6 +39,7 @@ impl From {
         FileId::from_raw(match self {
             From::Input => 0,
             From::Template => 1,
+            From::Foreign => 2,
         })
     }
 }
@@ -291,7 +295,8 @@ impl Expansion {
     /// Where the token at `offset` of the expansion was written (`Written`).
     pub fn written(&self, offset: TextSize) -> Written {
         let span = self.spans.span_at(offset);
-        let from = if span.anchor.file_id.file_id() == From::Template.file() { From::Template } else { From::Input };
+        let file = span.anchor.file_id.file_id();
+        let from = [From::Template, From::Foreign].into_iter().find(|f| f.file() == file).unwrap_or(From::Input);
         Written { range: span.range, from }
     }
 }
