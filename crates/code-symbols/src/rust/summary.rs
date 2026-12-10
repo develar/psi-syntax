@@ -1448,12 +1448,10 @@ const fn exported(reach: Reach) -> Option<Reach> {
 }
 
 const fn is_trivia(kind: K) -> bool {
-    matches!(kind, K::WHITESPACE | K::COMMENT | K::OUTER_DOC_COMMENT | K::INNER_DOC_COMMENT)
+    matches!(kind, K::WHITESPACE) || is_comment(kind)
 }
 
-const fn is_comment(kind: K) -> bool {
-    matches!(kind, K::COMMENT | K::OUTER_DOC_COMMENT | K::INNER_DOC_COMMENT)
-}
+use rust_syntax::is_comment;
 
 /// Whether a token tree is the pattern of a `macro_rules!` rule (the group before a `=>`) or the arguments of a
 /// `macro`, whose names are the macro's own (`$x:expr`), not the code's

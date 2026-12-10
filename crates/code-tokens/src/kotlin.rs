@@ -3,7 +3,7 @@
 //! whole as one comment.
 
 use crate::Grammar;
-use crate::psi::{error_elements, piece_of, stream};
+use crate::psi::{LeafKind, class_of, jvm_tokens};
 use crate::{TokenClass, Tokens};
 use kotlin_syntax::{FileKind, Parser, TokenKind, Tree};
 use std::cell::RefCell;
@@ -28,22 +28,13 @@ pub fn file_kind(grammar: Grammar) -> FileKind {
 /// The tokens of a Kotlin text of `kind`; `None` when it nests deeper than the parser reads
 pub(crate) fn tokens(kind: FileKind, text: &str) -> Option<Tokens> {
     let tree = parse(text.as_bytes(), kind);
-    stream(&tree, text, false, &error_elements(&tree), |tree, id| {
-        piece_of(tree, id, |token| token == TokenKind::WHITE_SPACE, class)
-    })
+    jvm_tokens(&tree, text, TokenKind::is_comment, class)
 }
 
 const fn class(token: TokenKind) -> TokenClass {
-    match token {
-        TokenKind::IDENTIFIER | TokenKind::FIELD_IDENTIFIER => TokenClass::Name,
-        TokenKind::CHARACTER_LITERAL
-        | TokenKind::OPEN_QUOTE
-        | TokenKind::CLOSING_QUOTE
-        | TokenKind::REGULAR_STRING_PART
-        | TokenKind::ESCAPE_SEQUENCE
-        | TokenKind::DANGLING_NEWLINE
-        | TokenKind::INTERPOLATION_PREFIX => TokenClass::Literal,
-        token if token.is_keyword() => TokenClass::Keyword,
-        _ => TokenClass::Other,
-    }
+    class_of(LeafKind {
+        name: matches!(token, TokenKind::IDENTIFIER | TokenKind::FIELD_IDENTIFIER),
+        literal: token.literal().is_some(),
+        keyword: token.is_keyword(),
+    })
 }

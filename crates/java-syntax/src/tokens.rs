@@ -250,6 +250,29 @@ impl TokenKind {
         )
     }
 
+    /// Whether this token is a comment (`SyntaxElementTypes.JAVA_COMMENT_BIT_SET`, `PsiComment`): a line, block, doc or
+    /// markdown doc comment. The one comment predicate of Java's tokens; each reader of comments asks it.
+    pub const fn is_comment(self) -> bool {
+        self.flags() & COMMENT != 0
+    }
+
+    /// What literal this token is a part of (`psi_builder::Literal`), None for code: a string literal, a text block
+    /// and each fragment of a string template are text, never the code of a template's embedded expressions.
+    pub const fn literal(self) -> Option<psi_builder::Literal> {
+        match self {
+            TokenKind::STRING_LITERAL
+            | TokenKind::TEXT_BLOCK_LITERAL
+            | TokenKind::STRING_TEMPLATE_BEGIN
+            | TokenKind::STRING_TEMPLATE_MID
+            | TokenKind::STRING_TEMPLATE_END
+            | TokenKind::TEXT_BLOCK_TEMPLATE_BEGIN
+            | TokenKind::TEXT_BLOCK_TEMPLATE_MID
+            | TokenKind::TEXT_BLOCK_TEMPLATE_END => Some(psi_builder::Literal::Text),
+            TokenKind::CHARACTER_LITERAL => Some(psi_builder::Literal::Character),
+            _ => None,
+        }
+    }
+
     /// A lazily parsed element type in the token stream: the tree expands a leaf (or a collapsed marker) of it.
     pub const fn is_lazy(self) -> bool {
         self.flags() & LAZY != 0

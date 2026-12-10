@@ -22,6 +22,7 @@ use rust_syntax::ra_ap_syntax::ast::HasName;
 use rust_syntax::ra_ap_syntax::{
     AstNode, AstToken, NodeOrToken, SyntaxKind as K, SyntaxNode, SyntaxToken, WalkEvent, ast,
 };
+use psi_builder::Literal;
 use std::collections::HashMap;
 
 const CONSTANT: u32 = Role::Field.style() | ITALIC;
@@ -215,7 +216,7 @@ impl<'a> Walk<'a> {
         let start = usize::from(token.text_range().start());
         let text = self.text_of(token);
         let kind = token.kind();
-        if matches!(kind, K::STRING | K::BYTE_STRING | K::C_STRING) {
+        if rust_syntax::literal(kind) == Some(Literal::Text) {
             self.string(token, start, around);
             return;
         }
@@ -229,8 +230,8 @@ impl<'a> Walk<'a> {
     fn paint(&self, token: &SyntaxToken, kind: K, text: &str) -> Paint {
         let style = match kind {
             K::WHITESPACE => return Paint::Inherit,
-            K::COMMENT | K::OUTER_DOC_COMMENT | K::INNER_DOC_COMMENT => return comment_paint(text),
-            K::CHAR | K::BYTE => Role::String.style(),
+            kind if rust_syntax::is_comment(kind) => return comment_paint(text),
+            kind if rust_syntax::literal(kind) == Some(Literal::Character) => Role::String.style(),
             _ if self.errors > 0 => {
                 return if is_keyword(kind) { Paint::Leaf(Role::Keyword.style()) } else { Paint::Inherit };
             }

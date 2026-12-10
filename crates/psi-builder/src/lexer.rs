@@ -293,3 +293,16 @@ pub fn find_any3(text: &[u8], mut pos: usize, a: u8, b: u8, c: u8) -> usize {
     }
     pos.min(text.len())
 }
+
+/// What a literal's token is, as each language's token kinds say it once (`kotlin_syntax::TokenKind::literal`,
+/// `java_syntax::TokenKind::literal`, `rust_syntax::literal`) for every reader of the language's text: the tokens' rule
+/// of code-tokens, accio's `check` shapes, the labels of occurrences, highlighting.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Literal {
+    /// A part of a text literal: its quotes and its prefix (Kotlin's `$$`, Rust's `r#`, `b`), its literal text, its
+    /// escapes, Java's template fragments; never the code of a template's entries.
+    Text,
+    /// A character literal (`'a'`, Rust's `b'a'`): a literal to the tokens' rule, no text to a text rule of `check`, which
+    /// reads a text as a string's: a quote character in it (`'"'`) opens no string.
+    Character,
+}

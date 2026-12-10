@@ -18,6 +18,8 @@ pub mod visibility;
 
 pub use ra_ap_syntax;
 pub use rowan;
+/// What literal a token is (`literal`), the class every psi-syntax language gives its literal tokens.
+pub use psi_builder::Literal;
 
 use ra_ap_syntax::{Edition, SourceFile, SyntaxError, SyntaxNode, TextRange, TextSize};
 
@@ -155,6 +157,25 @@ impl Builder {
             Some(rowan::NodeOrToken::Node(node)) => node,
             _ => unreachable!("the file is a node"),
         }
+    }
+}
+
+/// Whether a token of `kind` is a comment: a line or block comment, a doc comment (`///`, `//!`, `/** */`, `/*! */`),
+/// and the shebang line, which the reference strips before lexing, so it is no code. The one comment predicate of
+/// Rust's tokens; each reader of comments asks it.
+pub const fn is_comment(kind: ra_ap_syntax::SyntaxKind) -> bool {
+    use ra_ap_syntax::SyntaxKind as K;
+    matches!(kind, K::COMMENT | K::OUTER_DOC_COMMENT | K::INNER_DOC_COMMENT | K::SHEBANG)
+}
+
+/// What literal a token of `kind` is (`psi_builder::Literal`), None for code: a string, a byte string and a C string
+/// are text, their prefix and quotes included (`r#"…"#`, `b"…"`); a character and a byte literal are characters.
+pub const fn literal(kind: ra_ap_syntax::SyntaxKind) -> Option<psi_builder::Literal> {
+    use ra_ap_syntax::SyntaxKind as K;
+    match kind {
+        K::STRING | K::BYTE_STRING | K::C_STRING => Some(psi_builder::Literal::Text),
+        K::CHAR | K::BYTE => Some(psi_builder::Literal::Character),
+        _ => None,
     }
 }
 

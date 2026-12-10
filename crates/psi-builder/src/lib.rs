@@ -19,6 +19,6 @@ pub mod tree;
 
 pub use builder::{AsPsiBuilder, Marker, Nesting, PsiBuilderImpl, WhitespacesAndCommentsBinder};
 pub use language::{ElementType, ElementTypeOf, Language, NodeType, TokenType, TreeLanguage};
-pub use lexer::Lexed;
+pub use lexer::{Lexed, Literal};
 pub use token_set::ElementTypeSet;
 pub use tree::{Chameleon, ColumnWriter, LeafIndex, NodeId, ParseOptions, Parser, Tree, TreeBuilder};

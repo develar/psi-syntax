@@ -2,7 +2,7 @@
 //! parser read a shift, a string, a text block and the pieces of a string template whole, a doc comment whole as one
 //! comment.
 
-use crate::psi::{error_elements, piece_of, stream};
+use crate::psi::{LeafKind, class_of, jvm_tokens};
 use crate::{TokenClass, Tokens};
 use java_syntax::{FileKind, Parser, TokenKind, Tree};
 use std::cell::RefCell;
@@ -22,24 +22,13 @@ pub fn parse(source: &[u8]) -> Tree {
 /// The tokens of a Java text; `None` when it nests deeper than the parser reads
 pub(crate) fn tokens(text: &str) -> Option<Tokens> {
     let tree = parse(text.as_bytes());
-    stream(&tree, text, false, &error_elements(&tree), |tree, id| {
-        piece_of(tree, id, TokenKind::is_psi_white_space, class)
-    })
+    jvm_tokens(&tree, text, TokenKind::is_comment, class)
 }
 
 const fn class(token: TokenKind) -> TokenClass {
-    match token {
-        TokenKind::IDENTIFIER => TokenClass::Name,
-        TokenKind::CHARACTER_LITERAL
-        | TokenKind::STRING_LITERAL
-        | TokenKind::TEXT_BLOCK_LITERAL
-        | TokenKind::STRING_TEMPLATE_BEGIN
-        | TokenKind::STRING_TEMPLATE_MID
-        | TokenKind::STRING_TEMPLATE_END
-        | TokenKind::TEXT_BLOCK_TEMPLATE_BEGIN
-        | TokenKind::TEXT_BLOCK_TEMPLATE_MID
-        | TokenKind::TEXT_BLOCK_TEMPLATE_END => TokenClass::Literal,
-        token if token.is_keyword() => TokenClass::Keyword,
-        _ => TokenClass::Other,
-    }
+    class_of(LeafKind {
+        name: matches!(token, TokenKind::IDENTIFIER),
+        literal: token.literal().is_some(),
+        keyword: token.is_keyword(),
+    })
 }

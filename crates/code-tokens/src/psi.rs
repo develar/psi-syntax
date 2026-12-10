@@ -103,16 +103,50 @@ pub(crate) fn stream<L: TreeLanguage>(
     out.finish()
 }
 
-/// What a node is in a tree whose trivia are whitespace (`whitespace`) and comments, a doc comment a composite of its
-/// own: Kotlin's and Java's
+/// The tokens of a Kotlin or a Java tree (`stream` of `piece_of`): its comments by the language's predicate, every other
+/// leaf by its class
+pub(crate) fn jvm_tokens<L: TreeLanguage>(
+    tree: &Tree<L>,
+    text: &str,
+    comment: impl Fn(L::Token) -> bool + Copy,
+    class: impl Fn(L::Token) -> TokenClass + Copy,
+) -> Option<Tokens> {
+    stream(tree, text, false, &error_elements(tree), |tree, id| piece_of(tree, id, comment, class))
+}
+
+/// What a leaf's token kind is to its language's predicates (`class_of`)
+#[derive(Clone, Copy)]
+pub(crate) struct LeafKind {
+    /// an identifier
+    pub(crate) name: bool,
+    /// a part of a literal (`psi_builder::Literal`)
+    pub(crate) literal: bool,
+    pub(crate) keyword: bool,
+}
+
+/// The class of a leaf by what its language's token kind says: a name, a literal, a keyword, else other
+pub(crate) const fn class_of(leaf: LeafKind) -> TokenClass {
+    if leaf.name {
+        TokenClass::Name
+    } else if leaf.literal {
+        TokenClass::Literal
+    } else if leaf.keyword {
+        TokenClass::Keyword
+    } else {
+        TokenClass::Other
+    }
+}
+
+/// What a node is in a tree whose trivia are whitespace and comments (`comment`, the language's predicate), a doc
+/// comment a composite of its own: Kotlin's and Java's
 pub(crate) fn piece_of<L: TreeLanguage>(
     tree: &Tree<L>,
     id: NodeId,
-    whitespace: impl Fn(L::Token) -> bool,
+    comment: impl Fn(L::Token) -> bool,
     class: impl Fn(L::Token) -> TokenClass,
 ) -> Piece {
     if tree.is_trivia(id) {
-        return if tree.kind(id).token().is_some_and(whitespace) { Piece::Skip } else { Piece::Comment };
+        return if tree.kind(id).token().is_some_and(comment) { Piece::Comment } else { Piece::Skip };
     }
     tree.token_kind(id).map_or(Piece::Enter, |token| Piece::Token(class(token)))
 }

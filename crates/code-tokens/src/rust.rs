@@ -44,7 +44,7 @@ pub(crate) fn tokens(text: &str) -> Option<Tokens> {
                     }
                     match token.kind() {
                         K::WHITESPACE => {}
-                        K::COMMENT | K::OUTER_DOC_COMMENT | K::INNER_DOC_COMMENT | K::SHEBANG => out.comment(range),
+                        kind if rust_syntax::is_comment(kind) => out.comment(range),
                         kind if range.is_empty() => out.empty(kind_of(kind)),
                         kind => {
                             let hash = kind_of(kind);
@@ -78,7 +78,7 @@ fn is_joint(token: &SyntaxToken) -> bool {
 fn class(kind: K) -> TokenClass {
     match kind {
         K::IDENT | K::LIFETIME_IDENT => TokenClass::Name,
-        K::STRING | K::BYTE_STRING | K::C_STRING | K::CHAR | K::BYTE => TokenClass::Literal,
+        kind if rust_syntax::literal(kind).is_some() => TokenClass::Literal,
         kind if kind.is_keyword(rust_syntax::EDITION) => TokenClass::Keyword,
         _ => TokenClass::Other,
     }
