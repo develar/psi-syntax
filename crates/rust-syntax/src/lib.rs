@@ -70,6 +70,15 @@ pub fn guarded<R: Send>(src: &[u8], work: impl FnOnce() -> R + Send) -> Option<R
     nesting::run(&utf8_text(src), work)
 }
 
+/// The tokens of `src` as rust-analyzer's lexer reads them, trivia too, each with its kind and its bytes (offsets of
+/// `src`, as `utf8_text` keeps them): what a reader that needs no tree scans (the `name!` invocations of a file), with no
+/// parser run and no nesting to guard.
+pub fn lex(src: &[u8]) -> Vec<(ra_ap_syntax::SyntaxKind, std::ops::Range<usize>)> {
+    let text = utf8_text(src);
+    let lexed = ra_ap_parser::LexedStr::new(EDITION, &text);
+    (0..lexed.len()).map(|i| (lexed.kind(i), lexed.text_range(i))).collect()
+}
+
 /// The tree of `src`, without its errors: rust-analyzer's parser and the tree builder below. Run under `guarded`, but
 /// for a test's small input.
 pub fn parse(src: &[u8]) -> SyntaxNode {
