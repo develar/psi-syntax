@@ -836,7 +836,8 @@ mod counters {
         }
     }
 
-    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    // Read by `wait_with_usage` of unix alone; Windows' never reads counters.
+    #[cfg(all(unix, not(any(target_os = "macos", target_os = "linux"))))]
     impl Started {
         pub fn read(self, _: i32) -> Option<(u64, u64)> {
             None
