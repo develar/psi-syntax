@@ -18,11 +18,11 @@ use crate::highlight::lines::{Builder, LineRuns};
 use crate::highlight::paint::{Paint, comment_paint, paint_leaf};
 use crate::highlight::scopes::Scopes;
 use crate::highlight::{FIELD, ITALIC, Role, UNDERLINE, is_constant_name};
+use psi_builder::Literal;
 use rust_syntax::ra_ap_syntax::ast::HasName;
 use rust_syntax::ra_ap_syntax::{
     AstNode, AstToken, NodeOrToken, SyntaxKind as K, SyntaxNode, SyntaxToken, WalkEvent, ast,
 };
-use psi_builder::Literal;
 use std::collections::HashMap;
 
 const CONSTANT: u32 = Role::Field.style() | ITALIC;

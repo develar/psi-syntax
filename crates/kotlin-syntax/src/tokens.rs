@@ -378,7 +378,10 @@ impl TokenKind {
     /// Whether this token is a comment (`KtTokens.COMMENTS`): a line, block (nested ones whole), KDoc or shebang
     /// comment. The one comment predicate of Kotlin's tokens; each reader of comments asks it.
     pub const fn is_comment(self) -> bool {
-        matches!(self, TokenKind::EOL_COMMENT | TokenKind::BLOCK_COMMENT | TokenKind::DOC_COMMENT | TokenKind::SHEBANG_COMMENT)
+        matches!(
+            self,
+            TokenKind::EOL_COMMENT | TokenKind::BLOCK_COMMENT | TokenKind::DOC_COMMENT | TokenKind::SHEBANG_COMMENT
+        )
     }
 
     /// What literal this token is a part of (`psi_builder::Literal`), None for code: a string's quotes, its literal

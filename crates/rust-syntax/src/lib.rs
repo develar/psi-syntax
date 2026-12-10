@@ -16,10 +16,10 @@ pub mod macros;
 pub mod nesting;
 pub mod visibility;
 
-pub use ra_ap_syntax;
-pub use rowan;
 /// What literal a token is (`literal`), the class every psi-syntax language gives its literal tokens.
 pub use psi_builder::Literal;
+pub use ra_ap_syntax;
+pub use rowan;
 
 use ra_ap_syntax::{Edition, SourceFile, SyntaxError, SyntaxNode, TextRange, TextSize};
 
