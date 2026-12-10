@@ -1047,7 +1047,14 @@ impl<L: TreeLanguage> Tree<L> {
     /// The first child of the given kind.
     pub fn first_child_of_kind(&self, id: NodeId, kind: impl Into<ElementTypeOf<L>>) -> Option<NodeId> {
         let kind = kind.into();
-        self.children(id).find(|&c| self.kind(c) == kind)
+        // A number that is no type reads as an error element (`kind`): asked for one, each child's type is decoded.
+        if kind == ElementType::Node(L::ERROR_ELEMENT) {
+            return self.children(id).find(|&c| self.kind(c) == kind);
+        }
+        // Else the stored number is compared as it is: no child's type is decoded (a declaration's readers ask for
+        // its lists many times, each a walk of its children).
+        let want = kind.index() as u16;
+        self.children(id).find(|&c| self.data.kinds[c.0 as usize] & KIND_INDEX == want)
     }
 
     /// The message of an error element (`PsiErrorElement.getErrorDescription()`).
