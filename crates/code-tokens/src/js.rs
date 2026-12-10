@@ -23,6 +23,7 @@
 
 use crate::Grammar;
 use crate::build::{Builder, Kinds, hash_bytes, mix};
+use crate::spans::{NodeKind, NodeSpan, Spans};
 use crate::{TokenClass, Tokens};
 use js_syntax::oxc_ast::{AstKind, AstType};
 use js_syntax::oxc_ast_visit::Visit;
@@ -57,17 +58,13 @@ pub(crate) fn tokens(dialect: Dialect, text: &str) -> Option<Tokens> {
         let program = parsed.program()?;
         let mut nodes = Nodes::default();
         nodes.visit_program(program);
-        // by their start, the longer first; the order of the visit among the nodes of one span, a parent before its child
-        nodes.spans.sort_by(|left, right| left.start.cmp(&right.start).then(right.end.cmp(&left.end)));
 
         let mut out = Builder::new(text).irregular(is_irregular);
         let mut token_kinds = Kinds::default();
-        let mut open = Open::default();
-        let mut spans = nodes.spans.iter().peekable();
         let hashbang = program.hashbang.as_ref().map(|it| it.span);
         let mut comments = hashbang.into_iter().chain(program.comments.iter().map(|it| it.span)).peekable();
         // where each error stands, by its first label (one without a label before the first token), and its message
-        let mut errors: Vec<(usize, u64)> = parsed
+        let errors: Vec<(usize, u64)> = parsed
             .diagnostics
             .iter()
             .map(|error| {
@@ -75,8 +72,7 @@ pub(crate) fn tokens(dialect: Dialect, text: &str) -> Option<Tokens> {
                 (at, hash_bytes(error.message.as_bytes()))
             })
             .collect();
-        errors.sort_by_key(|(at, _)| *at);
-        let mut errors = errors.into_iter().peekable();
+        let mut tree = Spans::new(&mut nodes.spans, errors);
         for token in parsed.tokens.iter().filter(|it| it.kind() != Kind::Eof) {
             let (start, end, kind) = (token.start(), token.end(), token.kind());
             while let Some(comment) = comments.next_if(|it| it.start < start) {
@@ -87,13 +83,7 @@ pub(crate) fn tokens(dialect: Dialect, text: &str) -> Option<Tokens> {
             if jsx == Some(None) {
                 continue;
             }
-            while let Some(span) = spans.next_if(|it| it.start <= start) {
-                open.open(&mut out, span);
-            }
-            open.close_until(&mut out, start);
-            while let Some((_, message)) = errors.next_if(|(at, _)| *at < end as usize) {
-                out.error(message);
-            }
+            tree.before(&mut out, start as usize, end as usize);
             let hash = token_kinds.of(kind as usize, || format!("{kind:?}"));
             let class = class(kind, nodes.names.contains(&start));
             match jsx.flatten() {
@@ -104,13 +94,7 @@ pub(crate) fn tokens(dialect: Dialect, text: &str) -> Option<Tokens> {
         for comment in comments {
             out.comment(comment.start as usize..comment.end as usize);
         }
-        for (_, message) in errors {
-            out.error(message);
-        }
-        for span in spans {
-            open.open(&mut out, span);
-        }
-        open.close_until(&mut out, u32::MAX);
+        tree.finish(&mut out);
         out.finish()
     })
     .flatten()
@@ -122,43 +106,16 @@ const fn is_irregular(character: char) -> bool {
     matches!(character, '\u{85}' | '\u{200b}')
 }
 
-/// The open nodes of the walk, the end and the kind of each, innermost last
-#[derive(Default)]
-struct Open {
-    nodes: Vec<(u32, u64)>,
-    kinds: Kinds,
-}
-
-impl Open {
-    /// Opens the node at `span`, once the nodes it is not inside are closed
-    fn open(&mut self, out: &mut Builder<'_>, span: &NodeSpan) {
-        while let Some((_, closed)) = self.nodes.pop_if(|it| span.end > it.0) {
-            out.close(closed);
-        }
-        let kind = self.kinds.of(span.kind as usize, || format!("{:?}", span.kind));
-        out.open(kind);
-        self.nodes.push((span.end, kind));
+impl NodeKind for AstType {
+    fn number(self) -> usize {
+        self as usize
     }
-
-    /// Closes the nodes that end at `offset` or before it
-    fn close_until(&mut self, out: &mut Builder<'_>, offset: u32) {
-        while let Some((_, closed)) = self.nodes.pop_if(|it| it.0 <= offset) {
-            out.close(closed);
-        }
-    }
-}
-
-/// A node of the tree by its span
-struct NodeSpan {
-    start: u32,
-    end: u32,
-    kind: AstType,
 }
 
 /// The nodes of a program in the order of the visit, and the starts of its names
 #[derive(Default)]
 struct Nodes {
-    spans: Vec<NodeSpan>,
+    spans: Vec<NodeSpan<AstType>>,
     names: HashSet<u32>,
 }
 
@@ -178,7 +135,7 @@ impl<'a> Visit<'a> for Nodes {
             }
             _ => {}
         }
-        self.spans.push(NodeSpan { start: span.start, end: span.end, kind });
+        self.spans.push(NodeSpan { start: span.start as usize, end: span.end as usize, kind });
     }
 }
 

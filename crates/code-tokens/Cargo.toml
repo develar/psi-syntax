@@ -1,6 +1,6 @@
 [package]
 name = "code-tokens"
-description = "The tokens of a source file as its parser read them and the rule \"equal by tokens\", on psi-syntax (Kotlin, Java, C#, Starlark, Rust, TypeScript), with the one parser of each language per thread"
+description = "The tokens of a source file as its parser read them and the rule \"equal by tokens\", on psi-syntax (Kotlin, Java, C#, Starlark, Rust, TypeScript, Python), with the one parser of each language per thread"
 version = "0.1.0"
 edition = "2024"
 # rust-syntax's 1.98, above js-syntax's 1.97 and the 1.90 of the ports
@@ -16,7 +16,8 @@ csharp-syntax = { path = "../csharp-syntax", optional = true }
 java-syntax = { path = "../java-syntax", optional = true }
 js-syntax = { path = "../js-syntax", optional = true }
 kotlin-syntax = { path = "../kotlin-syntax", optional = true }
-# ruff's parser of Python and its stubs: `code-symbols` reads a Python file by its dialect (`python::dialect_of_grammar`)
+# ruff's parser of Python and its stubs: its tokens, and `code-symbols` reads a Python file by its dialect
+# (`python::dialect_of_grammar`)
 python-syntax = { path = "../python-syntax", optional = true }
 psi-builder = { path = "../psi-builder" }
 rust-syntax = { path = "../rust-syntax", optional = true }

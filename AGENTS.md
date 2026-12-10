@@ -478,8 +478,9 @@ What accio and Branch Deck may rely on (`psi-builder` `src/tree.rs`, named for K
   (`sites::name_scopes`), a second reader. They keep Branch Deck's pedantic lints in their manifests; `code-tokens`
   holds the parse of each language by one parser per thread, which `code-symbols`'s walks of the trees read by too,
   and with `code-symbols` is the only crate besides `accio-extract` that reads `rust-syntax`, `js-syntax` and
-  `python-syntax` (decision 2026-12-01-python-highlighted-by-code-symbols). Python has no tokens of `code-tokens`
-  (`Grammar::has_tokens`), so `code-symbols` only highlights it.
+  `python-syntax` (decision 2026-12-01-python-highlighted-by-code-symbols). Python has its tokens of `code-tokens` from
+  ruff's tokens and tree (`code_tokens::python`: the indent of a logical line in its first token, as Starlark's), and
+  `code-symbols` highlights it; it has no summary and no navigation.
 
 ## The dump format (`DebugUtil.psiToString(file, showWhitespaces = true, showRanges = false)`)
 

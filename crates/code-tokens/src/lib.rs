@@ -6,9 +6,9 @@
 //!
 //! The parses of psi-syntax: the ports of the Kotlin compiler's, IntelliJ's, Roslyn's and the Bazel plugin's parsers
 //! (`kotlin`, `java`, `csharp`, `starlark`), oxc for TypeScript, TSX and JavaScript (`js`), rust-analyzer for Rust
-//! (`rust`). The parse of each is here, by one parser per thread, and `code-symbols` reads its trees by the same one
-//! (`kotlin::parse`, `js::with_program`, …): a thread keeps the buffers of one parser of a language, not two. A pure
-//! function of the text: no git, no cache, no IO.
+//! (`rust`), ruff for Python and its stubs (`python`). The parse of each is here, by one parser per thread, and
+//! `code-symbols` reads its trees by the same one (`kotlin::parse`, `js::with_program`, `python::parse`, …): a thread
+//! keeps the buffers of one parser of a language, not two. A pure function of the text: no git, no cache, no IO.
 //!
 //! - **The proof**: two texts with the same tokens parse to the same tree, so they are the same program. A token
 //!   therefore is a leaf of the tree the parser made, never a role of the highlighting (`LineRuns` holds only the
@@ -26,7 +26,7 @@
 //!   grammar's line breaks or brackets: a line break inside `()` changes no node and is formatting, one that ends a
 //!   statement changes the nodes around it and is not.
 //! - **The errors are in the tokens** too: every error the parser reported is an event of the tree at its place, by
-//!   its message. oxc and Roslyn keep their errors in a list beside the tree, and a line break can be an error that
+//!   its message. oxc, Roslyn and ruff keep their errors in a list beside the tree, and a line break can be an error that
 //!   changes no node (before the `=>` of an arrow function, after a `throw`; no space before the file name of a
 //!   `#line` with a span); an error node of PSI has a message its kind does not say. So two texts with the same tokens
 //!   are the same tree with the same errors: broken alike. An error on a comment (a documentation comment of C# whose
@@ -38,9 +38,9 @@
 //! - **Comments** are tokens of the class `Comment`, outside the tree: one compares by its text without the
 //!   whitespace that ends its lines and without the indent of the line it starts on at the start of its other lines, so
 //!   a block comment that moved with its code is the same comment, and `//go:build` and `// go:build` are not.
-//! - **Where the indentation is the syntax** (Starlark: `indentation_matters`), the indent of each logical line is
-//!   part of its first token, beside the blocks the parser made of the indents, which are in the shapes: a tab is not
-//!   a number of spaces to every reader of such a file.
+//! - **Where the indentation is the syntax** (Starlark, Python: `indentation_matters`), the indent of each logical
+//!   line is part of its first token, beside the blocks the parser made of the indents, which are in the shapes: a tab
+//!   is not a number of spaces to every reader of such a file. The `\` that continues a line is a token of both.
 //! - **Rust's macros** read tokens the parser leaves alone: inside a token tree a punctuation mark with another right
 //!   after it is another token than one before a space (`Spacing::Joint`), as a macro sees them.
 //! - **Blanks** (`is_blank`): what stands between two tokens is whitespace or a character a parser skips as such (a
@@ -59,10 +59,8 @@
 //!   `MAX_BYTES`; one nested deeper than its parser reads (psi-syntax's error "Code is too deeply nested" and Roslyn's
 //!   "insufficient stack", whose rest is the lexer's tokens or one token; rust-analyzer's and oxc's stack); a script
 //!   file oxc read only after a recovery, whose blanked regions have no tokens; a text whose tokens are not what
-//!   `build::Builder` asks of them (a C# text whose tree dropped a token or cut a character in two); a text of
-//!   Python, whose grammar the highlighting of `code-symbols` reads and no walk here makes tokens of yet
-//!   (`Grammar::has_tokens`). Any other syntax error is in the tokens, so two texts with the same tokens are broken
-//!   alike.
+//!   `build::Builder` asks of them (a C# text whose tree dropped a token or cut a character in two). Any other syntax
+//!   error is in the tokens, so two texts with the same tokens are broken alike.
 //!
 //! A pure function of the text, like the highlighting, with its own parse. `Tokens` holds no text and no tree, so a
 //! reader keeps it per blob and grammar (`tokens_version` for a stored one).
@@ -81,6 +79,8 @@
 )]
 
 mod build;
+#[cfg(any(feature = "typescript", feature = "python"))]
+mod spans;
 pub mod checks;
 #[cfg(feature = "csharp")]
 pub mod csharp;
@@ -106,7 +106,8 @@ pub mod starlark;
     feature = "csharp",
     feature = "starlark",
     feature = "rust",
-    feature = "typescript"
+    feature = "typescript",
+    feature = "python"
 ))]
 mod tokens_test;
 
@@ -417,17 +418,23 @@ pub fn tokens(grammar: Grammar, text: &str) -> Option<Tokens> {
         Grammar::Rust => rust::tokens(text),
         #[cfg(feature = "typescript")]
         Grammar::TypeScript | Grammar::Tsx | Grammar::JavaScript => js::tokens(js::dialect_of_grammar(grammar), text),
-        // no walk makes the tokens of Python yet (`Grammar::has_tokens`)
+        #[cfg(feature = "python")]
+        Grammar::Python | Grammar::PythonStub => python::tokens(grammar, text),
+        // a grammar whose feature this build leaves out
+        #[cfg(not(feature = "kotlin"))]
+        Grammar::Kotlin | Grammar::KotlinScript => None,
+        #[cfg(not(feature = "java"))]
+        Grammar::Java => None,
+        #[cfg(not(feature = "csharp"))]
+        Grammar::CSharp => None,
+        #[cfg(not(feature = "starlark"))]
+        Grammar::Starlark | Grammar::StarlarkBuild => None,
+        #[cfg(not(feature = "rust"))]
+        Grammar::Rust => None,
+        #[cfg(not(feature = "typescript"))]
+        Grammar::TypeScript | Grammar::Tsx | Grammar::JavaScript => None,
+        #[cfg(not(feature = "python"))]
         Grammar::Python | Grammar::PythonStub => None,
-        #[cfg(not(all(
-            feature = "kotlin",
-            feature = "java",
-            feature = "csharp",
-            feature = "starlark",
-            feature = "rust",
-            feature = "typescript"
-        )))]
-        _ => None,
     }
 }
 
@@ -518,11 +525,18 @@ impl Grammar {
         }
     }
 
-    /// Whether `tokens` reads texts of the grammar: every grammar but Python, which `code-symbols` highlights and no
-    /// walk here makes tokens of yet. A reader of tokens asks it before it takes a grammar (`diff_marks::pair_grammar`),
-    /// so a Python file compares as a file of no grammar does
+    /// Whether `tokens` reads texts of the grammar: every grammar this build reads (`is_enabled`). A reader of tokens
+    /// asks it before it takes a grammar (`diff_marks::pair_grammar`), so a file of a grammar without tokens compares as
+    /// a file of no grammar does
     pub const fn has_tokens(self) -> bool {
-        !matches!(self, Self::Python | Self::PythonStub)
+        self.is_enabled()
+    }
+
+    /// Whether the indent of a logical line is part of its first token's `kind` (`indentation_matters`): a reader that
+    /// compares code at any depth (a clone one block deeper) reads that token by its `opens`, `closes` and `text`, whose
+    /// blocks are the nodes the indents made
+    pub const fn indents_in_tokens(self) -> bool {
+        matches!(self, Self::Starlark | Self::StarlarkBuild | Self::Python | Self::PythonStub)
     }
 }
 

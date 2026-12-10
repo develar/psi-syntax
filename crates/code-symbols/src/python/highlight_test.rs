@@ -24,7 +24,7 @@ fn styles(text: &str, needles: &[&str]) -> Vec<u32> {
 fn a_python_file_and_a_stub_have_their_grammars() {
     assert_eq!(grammar_of("pkg/mod.py"), Some(Grammar::Python));
     assert_eq!(grammar_of("pkg/mod.pyi"), Some(Grammar::PythonStub));
-    assert!(!Grammar::Python.has_tokens(), "Python is highlighted, its tokens are not made");
+    assert!(Grammar::Python.has_tokens() && Grammar::PythonStub.has_tokens(), "Python has its tokens beside its highlighting");
     let stub = "def f(x: int) -> str: ...\n";
     assert_eq!(crate::test_support::style_at(Grammar::PythonStub, stub, "f(", 0), DECLARATION);
 }

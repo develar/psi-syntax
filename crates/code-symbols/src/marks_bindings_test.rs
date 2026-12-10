@@ -682,13 +682,6 @@ fn a_file_without_a_grammar_and_a_pair_of_two_grammars_have_no_runs() {
     check_cases(&[
         ("notes.txt", Exact, "a b\nc\n", "a  b\nc\n", "blocks [0..1/0..1] runs [] starts [0, 1, 0]"),
         (
-            "a.py",
-            Ignore,
-            "def f():\n  call(a, b)\n",
-            "def f():\n  call(a,\n    b)\n",
-            "blocks [1..2/1..3 pale] runs [] starts [0, 1, 1]",
-        ),
-        (
             "a.go",
             Exact,
             "func f() {\n  call(a, b)\n}\n",

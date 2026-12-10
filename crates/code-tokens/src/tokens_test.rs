@@ -14,7 +14,7 @@ const PARSERS: &str = "2c8d63c1498e0b837050952d4b95fc24af8af316";
 
 /// The value for the rules of this build and `PARSERS`. A change of `RULES_VERSION` or of the grammars of a build
 /// changes it: replace it with the value the failure prints
-const TOKENS_VERSION: u32 = 1_312_102_803;
+const TOKENS_VERSION: u32 = 2_267_162_172;
 
 const KOTLIN: Grammar = Grammar::Kotlin;
 const KTS: Grammar = Grammar::KotlinScript;
@@ -25,6 +25,8 @@ const RUST: Grammar = Grammar::Rust;
 const TS: Grammar = Grammar::TypeScript;
 const TSX: Grammar = Grammar::Tsx;
 const JS: Grammar = Grammar::JavaScript;
+const PY: Grammar = Grammar::Python;
+const PYI: Grammar = Grammar::PythonStub;
 
 fn stream(grammar: Grammar, text: &str) -> Tokens {
     tokens(grammar, text).unwrap_or_else(|| panic!("no tokens of {text:?}"))
@@ -67,6 +69,7 @@ fn check(cases: &[(Grammar, &str, &str, Equality)]) {
 }
 
 #[test]
+#[expect(clippy::literal_string_with_formatting_args, reason = "the format spec of an f-string of Python")]
 fn the_whitespace_inside_a_literal_is_content() {
     check(&[
         (KOTLIN, "val s = \"a  b\"\n", "val s = \"a b\"\n", Different),
@@ -76,6 +79,14 @@ fn the_whitespace_inside_a_literal_is_content() {
         (RUST, "const S: &str = \"a  b\";\n", "const S: &str = \"a b\";\n", Different),
         (TS, "const s = \"a  b\";\n", "const s = \"a b\";\n", Different),
         (JS, "const s = 'a  b';\n", "const s = 'a b';\n", Different),
+        (PY, "s = \"a  b\"\n", "s = \"a b\"\n", Different),
+        (PY, "s = b'a  b'\n", "s = b'a b'\n", Different),
+        (PY, "s = \"\"\"\n  a\n  b\n\"\"\"\n", "s = \"\"\"\n  a\n\n  b\n\"\"\"\n", Different),
+        (PY, "s = f\"a {b} c\"\n", "s = f\"a {b}  c\"\n", Different),
+        (PY, "s = f\"a {b:>10}\"\n", "s = f\"a {b:> 10}\"\n", Different),
+        // the code of an f-string's field is code
+        (PY, "s = f\"a {b + c}\"\n", "s = f\"a { b+c }\"\n", Same),
+        (PY, "s = f\"a {b!r}\"\n", "s = f\"a {b !r}\"\n", Same),
         (KOTLIN, "val c = ' '\n", "val c = '  '\n", Different),
         (KTS, "val s = \"a  b\"\n", "val s = \"a b\"\n", Different),
         // a blank line inside a raw string, a text block, a template
@@ -117,6 +128,10 @@ fn operators_that_join_or_split_are_other_tokens() {
         (RUST, "fn f() { a >> b; }\n", "fn f() { a > > b; }\n", Different),
         (JS, "x = a >> b;\n", "x = a > > b;\n", Different),
         (STARLARK, "x = a >> b\n", "x = a > > b\n", Different),
+        (PY, "x = a >> b\n", "x = a > > b\n", Different),
+        (PY, "x = a ** b\n", "x = a * * b\n", Different),
+        (PY, "x = a - -b\n", "x = a--b\n", Same),
+        (PY, "x = a if b else c\n", "x = a if b else  c\n", Same),
         // the two `>` that close two lists of type arguments are two tokens with or without a space
         (JAVA, "class A { List<List<String>> x; }\n", "class A { List<List<String> > x; }\n", Same),
         (CSHARP, "class A { List<List<string>> x; }\n", "class A { List<List<string> > x; }\n", Same),
@@ -182,6 +197,17 @@ fn a_line_break_that_ends_a_statement_is_no_formatting() {
         (STARLARK, "x = 1 + \\\n  2\n", "x = 1 + 2\n", Different),
         (STARLARK, "x = 1 + \\\n  2\n", "x = 1 + \\\n        2\n", Same),
         (STARLARK, "x = [\n  1,\n  2,\n]\n", "x = [1, 2,]\n", Same),
+        (PY, "x = 1\ny = 2\n", "x = 1; y = 2\n", Different),
+        (PY, "x = (1 +\n  2)\n", "x = (1 + 2)\n", Same),
+        (PY, "x = [\n  1,\n  2,\n]\n", "x = [1, 2,]\n", Same),
+        (PY, "x = [1, 2,]\n", "x = [1, 2]\n", Different),
+        (PY, "x = 1 + \\\n  2\n", "x = 1 + 2\n", Different),
+        (PY, "x = 1 + \\\n  2\n", "x = 1 + \\\n        2\n", Same),
+        (PY, "x = 1 + \\\n  2\n", "x = 1 + \\\r\n  2\r\n", Same),
+        (PY, "if x:\n  a()\n", "if x: a()\n", Different),
+        (PY, "def f():\n  return\n  a()\n", "def f():\n  return a()\n", Different),
+        (PYI, "def f(x: int) -> str: ...\n", "def f(x: int) -> str:\n  ...\n", Different),
+        (PYI, "def f(x: int) -> str: ...\n", "def f(x:int)->str:  ...\n", Same),
         // a brace language reads no line break
         (
             JAVA,
@@ -216,6 +242,11 @@ fn a_call_wrapped_inside_its_brackets_and_code_indented_again_are_formatting() {
         (TS, "const x = foo(a, b);\n", "const x = foo(\n  a,\n  b\n);\n", Same),
         (JS, "const x = [a, b];\n", "const x = [\n  a,\n  b\n];\n", Same),
         (STARLARK, "x = foo(a, b)\n", "x = foo(\n    a,\n    b\n)\n", Same),
+        (PY, "x = foo(a, b)\n", "x = foo(\n    a,\n    b\n)\n", Same),
+        (PY, "x = foo(a, b)\n", "x = foo( a,b )\n", Same),
+        (PY, "x = foo(a, b)\n", "x = foo(\n    a,\n    b,\n)\n", Different),
+        (PY, "def f(a, b):\n  pass\n", "def f(\n    a,\n    b\n):\n  pass\n", Same),
+        (PY, "x = {\"a\": 1}\n", "x = {\n    \"a\": 1\n}\n", Same),
         (
             STARLARK,
             "foo(\n  name = \"a\",\n  deps = [\":b\"],\n)\n",
@@ -262,6 +293,19 @@ fn where_the_indentation_is_the_syntax_an_indent_is_no_formatting() {
         (STARLARK, "def f():\n  a()\n  b()\n", "def f():\n  a()\n\n  b()\n", Same),
         (STARLARK, "x = 1\ny = 2\n", "x = 1\n\n\ny = 2\n", Same),
         (STARLARK, "x = 1\n", " x = 1\n", Different),
+        // Python: a statement that leaves its block, another width, tabs, an indent the parser did not expect
+        (PY, "def f():\n  if x:\n    a()\n    b()\n", "def f():\n  if x:\n    a()\n  b()\n", Different),
+        (PY, "def f():\n  a()\n  b()\n", "def f():\n    a()\n    b()\n", Different),
+        (PY, "def f():\n  a()\n", "def f():\n\ta()\n", Different),
+        (PY, "a = 1\nb = 2\n", "a = 1\n  b = 2\n", Different),
+        (PY, "x = 1\n", " x = 1\n", Different),
+        (PYI, "class A:\n  x: int\n  y: int\n", "class A:\n    x: int\n    y: int\n", Different),
+        // what continues a line inside brackets has no indent that counts, nor has a comment or a blank line
+        (PY, "def f():\n  a(b,\n    c)\n", "def f():\n  a(b,\n        c)\n", Same),
+        (PY, "def f():\n  # why\n  a()\n", "def f():\n      # why\n  a()\n", Same),
+        (PY, "def f():\n  a()\n  b()\n", "def f():\n  a()\n\n  b()\n", Same),
+        (PY, "x = 1\ny = 2\n", "x = 1\n\n\ny = 2\n", Same),
+        (PY, "class A:\n  def f(self):\n    pass\n", "class A:\n  def f(self):\n    pass\n\n\n", Same),
     ]);
     assert_eq!(texts_equal_by_tokens(Grammar::StarlarkBuild, "a(name = \"x\")\n", "a(\n    name = \"x\"\n)\n"), Same);
     assert_eq!(
@@ -303,6 +347,13 @@ fn a_comment_compares_by_its_text_and_is_no_code() {
         (TS, "/* a */ const x = 1;\n", "/* b */ const x = 1;\n", CodeOnly),
         (JS, "#!/usr/bin/env node\nx();\n", "#!/usr/bin/env deno\nx();\n", CodeOnly),
         (STARLARK, "# a\nx = 1\n", "# b\nx = 1\n", CodeOnly),
+        (PY, "# a\nx = 1\n", "# b\nx = 1\n", CodeOnly),
+        (PY, "x = 1\n", "x = 1 # c\n", CodeOnly),
+        (PY, "x = 1 # a\ny = 2\n", "x = 1\ny = 2 # a\n", CodeOnly),
+        (PY, "def f():\n  # a\n  b()\n", "def f():\n      # a\n      b()\n", Different),
+        (PY, "def f():\n  # a\n  b()\n", "def f():\n  # a   \n  b()\n", Same),
+        // a docstring is a string: code
+        (PY, "def f():\n  \"\"\"A.\"\"\"\n", "def f():\n  \"\"\"B.\"\"\"\n", Different),
         (CSHARP, "/// <summary>A</summary>\nclass A {}\n", "/// <summary>B</summary>\nclass A {}\n", CodeOnly),
         (RUST, "/// A.\nfn f() {}\n", "/// B.\nfn f() {}\n", CodeOnly),
         // a comment and other code is other code
@@ -383,6 +434,12 @@ fn a_text_with_a_syntax_error_compares_by_the_tree_the_parser_left() {
         (JAVA, "class A { int x = a > > b; }\n", "class A {\n  int x = a > > b;\n}\n", Same),
         (CSHARP, "class A { void F( { a(); } }\n", "class A {\n  void F( {\n    a();\n  }\n}\n", Same),
         (STARLARK, "def f(:\n  a()\n", "def f(:\n  a( )\n", Same),
+        // ruff leaves a tree for any text: a broken text has tokens, other than the fixed one's
+        (PY, "def f(:\n  a()\n", "def f(:\n  a( )\n", Same),
+        (PY, "def f(:\n  a()\n", "def f():\n  a()\n", Different),
+        (PY, "x = (1,\ny = 2\n", "x = (1,\ny =  2\n", Same),
+        (PY, "x = (1,\ny = 2\n", "x = (1,)\ny = 2\n", Different),
+        (PY, "a = 1\n  b = 2\n", "a = 1\n    b = 2\n", Different),
         (RUST, "fn f( {\n  a();\n}\n", "fn f( {\n      a();\n}\n", Same),
         (RUST, "fn f( {\n  a - b;\n}\n", "fn f( {\n  a + b;\n}\n", Different),
         // an error oxc reports and reads on from
@@ -465,6 +522,9 @@ fn a_text_over_the_limit_or_nested_too_deeply_has_no_tokens() {
     assert_eq!(stream(RUST, &format!("fn f() {{ {}; }}\n", deep("(", ")", 3000))).all().len(), 6008);
     assert_eq!(stream(TS, &format!("x = {};\n", deep("(", ")", 3000))).all().len(), 6004);
     assert_eq!(stream(JS, &format!("x = {};\n", deep("[", "]", 3000))).all().len(), 6004);
+    // ruff too, on a stack `python_syntax::nesting` sizes for the file; past its deepest, none
+    assert_eq!(stream(PY, &format!("x = {}\n", deep("(", ")", 3000))).all().len(), 6003);
+    assert_eq!(tokens(PY, &format!("x = {}0\n", "(".repeat(python_syntax::nesting::MAX_LEVELS + 1))), None);
 }
 
 #[test]
@@ -486,6 +546,9 @@ fn what_stands_between_two_tokens_is_blank() {
         // what a parser does not skip is a token of it
         (KOTLIN, "val x = a\u{a0}+ b\n", "val x = a + b\n", Different),
         (STARLARK, "\u{feff}x = 1\n", "x = 1\n", Different),
+        (PY, "\u{feff}x = 1\n", "x = 1\n", Same),
+        (PY, "x = a\u{c}+ b\n", "x = a + b\n", Same),
+        (PY, "x = a\u{a0}+ b\n", "x = a + b\n", Different),
         // what oxc skips and ECMAScript calls no whitespace (a zero width space, U+0085) is a syntax error to an engine,
         // to esbuild and to Babel, in a TypeScript file too: an error of the text at its place, wherever it stands
         (JS, "x = a\u{200b}+ b;\n", "x = a + b;\n", Different),
@@ -554,6 +617,8 @@ fn each_parser_skips_between_two_tokens_what_its_language_calls_whitespace() {
     let java = "0009 000a 000c 000d 0020";
     // Starlark: the space, the tab, the carriage return and the newline
     let starlark = "0009 000a 000d 0020";
+    // Python, as ruff's lexer reads it: the space, the tab, the form feed and the line ends
+    let python = "0009 000a 000c 000d 0020";
     // C#, as Roslyn reads it: the class `Zs`, the tab, U+000B, the form feed, the line ends of C# (U+0085, U+2028 and
     // U+2029 among them) and Ctrl-Z; a byte order mark only at the start of the file
     let csharp = "0009 000a 000b 000c 000d 001a 0020 0085 00a0 1680 2000 2001 2002 2003 2004 2005 2006 2007 2008 2009 200a 2028 2029 202f 205f 3000";
@@ -573,8 +638,11 @@ fn each_parser_skips_between_two_tokens_what_its_language_calls_whitespace() {
             skipped(JS, "x = (a", "+ b);\n"),
             skipped(TS, "x = (a", "+ b);\n"),
             skipped(TSX, "x = (a", "+ b);\n"),
+            skipped(PY, "x = (a", "+ b)\n"),
+            skipped(PYI, "x = (a", "+ b)\n"),
         ],
-        [kotlin, kotlin, java, starlark, csharp, rust, ecmascript, ecmascript, ecmascript].map(str::to_string)
+        [kotlin, kotlin, java, starlark, csharp, rust, ecmascript, ecmascript, ecmascript, python, python]
+            .map(str::to_string)
     );
 }
 
@@ -616,6 +684,14 @@ fn the_content_of_a_run_is_the_same_wherever_it_stands() {
     assert_eq!(
         run(STARLARK, "def f():\n  a()\n  return\n", 2..3),
         run(STARLARK, "def f():\n  b()\n  c()\n  return\n\ndef g():\n  pass\n", 3..4)
+    );
+    assert_ne!(
+        run(PY, "def f():\n  if x:\n    a()\n    return\n", 3..4),
+        run(PY, "def f():\n  if x:\n    a()\n  return\n", 3..4)
+    );
+    assert_eq!(
+        run(PY, "def f():\n  a()\n  return\n", 2..3),
+        run(PY, "def f():\n  b()\n  c()\n  return\n\ndef g():\n  pass\n", 3..4)
     );
     // a renamed name
     assert_ne!(run(RUST, "fn f() { let total = 1; }\n", 0..1), run(RUST, "fn f() { let sum = 1; }\n", 0..1));
@@ -1098,6 +1174,84 @@ fn a_token_has_its_class_and_a_renamed_name_keeps_its_shape() {
         ]
     );
 
+    assert_eq!(
+        render(
+            PY,
+            "# c\n@dec\nclass A(B):\n  def f(self, x: int = 1, *, y) -> str:\n    return f\"a {x!r:>{y}} \\\"\" if x else None\n  match = 1\nmatch a:\n  case [type, *_]: pass\n"
+        ),
+        [
+            "comment \"# c\"",
+            "other \"@\"",
+            "name \"dec\"",
+            "keyword \"class\"",
+            "name \"A\"",
+            "other \"(\"",
+            "name \"B\"",
+            "other \")\"",
+            "other \":\"",
+            "keyword \"def\"",
+            "name \"f\"",
+            "other \"(\"",
+            "name \"self\"",
+            "other \",\"",
+            "name \"x\"",
+            "other \":\"",
+            "name \"int\"",
+            "other \"=\"",
+            "other \"1\"",
+            "other \",\"",
+            "other \"*\"",
+            "other \",\"",
+            "name \"y\"",
+            "other \")\"",
+            "other \"->\"",
+            "name \"str\"",
+            "other \":\"",
+            "keyword \"return\"",
+            "literal \"f\\\"\"",
+            "literal \"a \"",
+            "other \"{\"",
+            "name \"x\"",
+            "other \"!\"",
+            "name \"r\"",
+            "other \":\"",
+            "literal \">\"",
+            "other \"{\"",
+            "name \"y\"",
+            "other \"}\"",
+            "other \"}\"",
+            "literal \" \\\\\\\"\"",
+            "literal \"\\\"\"",
+            "keyword \"if\"",
+            "name \"x\"",
+            "keyword \"else\"",
+            "keyword \"None\"",
+            "name \"match\"",
+            "other \"=\"",
+            "other \"1\"",
+            "keyword \"match\"",
+            "name \"a\"",
+            "other \":\"",
+            "keyword \"case\"",
+            "other \"[\"",
+            "name \"type\"",
+            "other \",\"",
+            "other \"*\"",
+            "name \"_\"",
+            "other \"]\"",
+            "other \":\"",
+            "keyword \"pass\"",
+        ]
+    );
+    // a soft keyword is a name where the parser read a name: another token than the keyword
+    check(&[
+        (PY, "match = 1\n", "match = 2\n", Different),
+        (PY, "match(a)\n", "match a:\n  case 1: pass\n", Different),
+        (PY, "type X = int\n", "type X = str\n", Different),
+        (PY, "type(x)\n", "type (x)\n", Same),
+        (PY, "match a:\n  case 1: pass\n", "match a:\n  case 1:\n    pass\n", Different),
+    ]);
+
     // a renamed name: the same shape, another key; any other token of the two texts is the same token
     for (grammar, old, new) in [
         (KOTLIN, "fun f() {\n  val total = 1\n  print(total)\n}\n", "fun f() {\n  val sum = 1\n  print(sum)\n}\n"),
@@ -1114,6 +1268,8 @@ fn a_token_has_its_class_and_a_renamed_name_keeps_its_shape() {
             "class A { int F() { int sum = 1; return sum; } }\n",
         ),
         (STARLARK, "def f():\n  total = 1\n  return total\n", "def f():\n  sum = 1\n  return sum\n"),
+        (PY, "def f():\n  total = 1\n  return total\n", "def f():\n  sum = 1\n  return sum\n"),
+        (PYI, "total: int\ndef f(total: int) -> int: ...\n", "sum: int\ndef f(sum: int) -> int: ...\n"),
     ] {
         let (old_tokens, new_tokens) = (stream(grammar, old), stream(grammar, new));
         assert_eq!(old_tokens.all().len(), new_tokens.all().len(), "{grammar:?}");
@@ -1187,6 +1343,7 @@ fn the_keys_are_the_same_in_every_run() {
             digest(STARLARK, "def f(x):\n  return \"a\" if x else None\n"),
             digest(RUST, "fn f<'a>(x: &'a str) -> u8 { m!(x => 1); b'a' }\n"),
             digest(TSX, "const a = <p x=\"1\">\n  a  b\n</p>; // c\nlet r = a / b + /x y/g.test(`a ${b}`);\n"),
+            digest(PY, "@d\nclass A:\n  def f(self, x):\n    return f\"a {x!r}\" if x else None  # c\n"),
         ],
         [
             "4bf7df29e8960d75 b4a392a8fa194b65",
@@ -1195,6 +1352,7 @@ fn the_keys_are_the_same_in_every_run() {
             "d6e411e585db0eab 2a71b38caf3a8bee",
             "3e20d1703d6fb94a 7db667bb188936b9",
             "50617b7297164d8b 59bf59805977bb9e",
+            "f0f1a9ac4f4f240c dc29580468b877b8",
         ]
     );
 }
@@ -1211,7 +1369,8 @@ fn tokens_version_is_stable() {
         feature = "csharp",
         feature = "rust",
         feature = "typescript",
-        feature = "starlark"
+        feature = "starlark",
+        feature = "python"
     )) {
         assert_eq!(
             version, TOKENS_VERSION,
