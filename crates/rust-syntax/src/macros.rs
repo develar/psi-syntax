@@ -313,6 +313,61 @@ fn levelled(tt: &ra_ap_tt::TopSubtree) -> impl Iterator<Item = (usize, bool, ra_
     })
 }
 
+/// How deep `input_expressions` reads the calls an expansion makes: a template's `assert_eq!($v, …)` and a call inside
+/// its input, past which a reading is the expansion's own.
+const INPUT_CALL_LEVELS: usize = 8;
+
+/// The expressions of the program `expansion` writes whose every token the call's input wrote, at their bytes of the
+/// file, in order, each once: what the call's input is to a reader of expressions where the macro is at hand (the Rust
+/// reference's "Macros by example": a fragment is parsed by its specifier, and the transcription is the program). An
+/// `expr` or `literal` fragment, an `ident` or a `tt` the template puts in an expression are; a `ty` fragment, a path in a
+/// type's place, a pattern are none. An expression mixing the template's tokens with the input's is read by its parts
+/// (`$a + 1` gives `$a`), and one the template hands to a call is read in that call's input as written
+/// (`verbatim_statements`: `assert_eq!(<$ty>::f(), $value)` gives the `$value` piece).
+pub fn input_expressions(expansion: &Expansion) -> Vec<TextRange> {
+    let mut out = Vec::new();
+    expressions_in(expansion, &mut out, 0);
+    out.sort_by_key(|r| (r.start(), std::cmp::Reverse(r.end())));
+    // A piece inside another (a template that writes `$e` twice, once inside a call it hands `$e` to) is the outer's.
+    let mut kept: Vec<TextRange> = Vec::new();
+    for r in out {
+        if kept.last().is_none_or(|k| !k.contains_range(r)) {
+            kept.push(r);
+        }
+    }
+    kept
+}
+
+fn expressions_in(expansion: &Expansion, out: &mut Vec<TextRange>, depth: usize) {
+    let mut events = expansion.root.preorder();
+    while let Some(event) = events.next() {
+        let ra_ap_syntax::WalkEvent::Enter(node) = event else { continue };
+        if ast::Expr::can_cast(node.kind()) && let Some(r) = written_whole(expansion, &node) {
+            out.push(r);
+            events.skip_subtree();
+        } else if let Some(call) = ast::MacroCall::cast(node.clone()) {
+            events.skip_subtree();
+            if depth < INPUT_CALL_LEVELS && let Some(inner) = verbatim_statements(&call, Origin::Expanded(expansion)) {
+                expressions_in(&inner, out, depth + 1);
+            }
+        }
+    }
+}
+
+/// The bytes of the file node `node` of `expansion` is written at, where the call's input wrote every token of it in
+/// the file's order.
+fn written_whole(expansion: &Expansion, node: &SyntaxNode) -> Option<TextRange> {
+    let mut range: Option<TextRange> = None;
+    for t in node.descendants_with_tokens().filter_map(|e| e.into_token()).filter(|t| !t.kind().is_trivia()) {
+        let w = expansion.written(t.text_range().start());
+        if w.from != From::Input || range.is_some_and(|r| w.range.start() < r.end()) {
+            return None;
+        }
+        range = Some(range.map_or(w.range, |r| r.cover(w.range)));
+    }
+    range
+}
+
 impl Expansion {
     /// The items the call writes, at offsets of the expansion's own text.
     pub fn root(&self) -> &SyntaxNode {
@@ -434,6 +489,25 @@ mod tests {
         let d = stmts.root().descendants().filter_map(ast::MethodCallExpr::cast).find(|c| c.name_ref().is_some_and(|n| n.text() == "d")).unwrap();
         let w = stmts.written(d.name_ref().unwrap().syntax().text_range().start());
         assert_eq!((w.from, &src[w.range]), (From::Input, "d"), "the argument after the closure's");
+    }
+
+    /// A call's input is what its expansion makes of it: a `ty` fragment is no expression (rustc parses it as a type:
+    /// `make!(Named)` of a non-unit struct compiles where `as_value!(Named)` is E0423), an `expr` fragment and a
+    /// `literal` one are, also inside a call the template hands them to, and a path fragment the template calls is a
+    /// path expression (#2130).
+    #[test]
+    fn a_call_input_is_what_its_expansion_reads_as_expressions() {
+        let src = "macro_rules! check {\n    ($ty:ty, $s:literal, $value:expr) => {{ let v: $ty = <$ty>::from($s); assert_eq!(v, $value); }};\n}\nmacro_rules! via { ($p:path, $e:expr) => { $p($e + 1) }; }\nfn f() { check!(String, \"abc\", x.y()); via!(wrap, 3u8); }\n";
+        let root = crate::parse(src.as_bytes());
+        let defs: Vec<ast::MacroRules> = root.descendants().filter_map(ast::MacroRules::cast).collect();
+        let calls: Vec<ast::MacroCall> = root.descendants().filter_map(ast::MacroCall::cast).filter(|c| c.syntax().parent().is_some_and(|p| p.kind() != ra_ap_syntax::SyntaxKind::MACRO_RULES)).collect();
+        let read = |def: &ast::MacroRules, call: &ast::MacroCall| -> Vec<&str> {
+            let rules = Rules::parse(def, Origin::File(From::Template)).unwrap();
+            let e = expand_statements(&rules, call, Origin::File(From::Input), 10_000).unwrap();
+            input_expressions(&e).into_iter().map(|r| &src[r]).collect()
+        };
+        assert_eq!(read(&defs[0], &calls[0]), ["\"abc\"", "x.y()"]);
+        assert_eq!(read(&defs[1], &calls[1]), ["wrap", "3u8"]);
     }
 
     /// A comma the expression parser takes into an argument separates nothing, as rustc's `$($e:expr),*` reads the
