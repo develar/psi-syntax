@@ -377,6 +377,10 @@ pub struct Parser {
     grown_bytes: usize,
     /// The deepest `_recursionDepth` and the most stack the stack checks of the last parse saw (`stack_use`).
     stack_use: StackUse,
+    /// The tokens the parsers of the last parse consumed and the bytes of the records it made (`work_tokens`,
+    /// `arena_bytes`), kept here before `retain` may clear the arena.
+    work: u64,
+    arena_bytes: usize,
 }
 
 impl Default for Parser {
@@ -392,6 +396,8 @@ impl Default for Parser {
             retained_bytes: psi_builder::buffers::RETAINED_BYTES,
             grown_bytes: 0,
             stack_use: StackUse::default(),
+            work: 0,
+            arena_bytes: 0,
         }
     }
 }
@@ -467,10 +473,19 @@ impl Parser {
         self.arena_budget = Some(bytes);
     }
 
-    /// The tokens the parsers of the last parse consumed, again after every reset (measurements).
+    /// The tokens the parsers of the last parse consumed, again after every reset (`green::work_budget_for`): a
+    /// parse's time is linear in it, and a test's bound on it holds on any host, however loaded (the robustness
+    /// tests). A parse abandoned at the budget counts the tokens consumed up to there.
     #[doc(hidden)]
     pub fn work_tokens(&self) -> u64 {
-        self.arena.work()
+        self.work
+    }
+
+    /// The bytes of the records the last parse made, garbage of rolled-back speculation included
+    /// (`green::budget_for`'s measure): the other half of its work, bounded as `work_tokens` is.
+    #[doc(hidden)]
+    pub fn arena_bytes(&self) -> usize {
+        self.arena_bytes
     }
 
     /// The deepest `_recursionDepth` and the most stack the stack checks of the last parse saw (see
@@ -541,6 +556,8 @@ impl Parser {
         let (arena, lexer_buffers) = lexer.into_parts();
         self.lexer = lexer_buffers;
         let flat = self.flattener.flatten_tokens(&arena, &tokens, &source, &mut self.builder, file_kind);
+        self.work = 0;
+        self.arena_bytes = arena.record_bytes();
         self.arena = arena;
         self.retain();
         Tree::of(flat, false, true)
@@ -585,6 +602,8 @@ impl Parser {
         } else {
             self.flattener.flatten(&arena, root, source, &mut self.builder, file_kind, abandoned)
         };
+        self.work = arena.work();
+        self.arena_bytes = arena.record_bytes();
         self.arena = arena;
         self.retain();
         Tree::of(flat, no_result, false)

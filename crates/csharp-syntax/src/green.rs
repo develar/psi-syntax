@@ -521,7 +521,7 @@ impl GreenArena {
     /// where a parse is abandoned: a token 52 bytes, a node 28 and a trivia 24, their rare fields included (`RareData`
     /// counts no further); a slot, a trivia reference and a diagnostic reference 4, a diagnostic 28, an argument 24, a
     /// string byte 1, a value 8.
-    fn record_bytes(&self) -> usize {
+    pub(crate) fn record_bytes(&self) -> usize {
         self.tokens.len() * 52
             + self.nodes.len() * 28
             + self.trivia.len() * 24

@@ -327,6 +327,8 @@ pub struct Parser<L: Language> {
     grown_bytes: usize,
     /// The most the builders of the last parse took of the stack (`stack_use`).
     stack_use: StackUse,
+    /// The work of the last parse in tokens (`work_tokens`).
+    work: u64,
 }
 
 impl<L: Language> Default for Parser<L> {
@@ -345,6 +347,7 @@ impl<L: Language> Default for Parser<L> {
             retained_bytes: crate::buffers::RETAINED_BYTES,
             grown_bytes: 0,
             stack_use: StackUse::default(),
+            work: 0,
         }
     }
 }
@@ -485,6 +488,15 @@ impl<L: Language> Parser<L> {
         self.stack_use
     }
 
+    /// The work of the last parse (or `parse_body`) in tokens: the file's tokens lexed, and each builder's
+    /// (`PsiBuilderImpl::work_tokens`: its tokens lexed afresh, consumed again after every rollback, stepped over by
+    /// its scans), the tokens of a body too deep to parse lexed afresh. A parse's time is linear in it, and a test's
+    /// bound on it holds on any host, however loaded (the robustness tests).
+    #[doc(hidden)]
+    pub fn work_tokens(&self) -> u64 {
+        self.work
+    }
+
     /// The heap bytes the parser's buffers hold between parses, by capacity: the file's tokens, a chameleon's, every
     /// frame's builder (tokens, markers, production, entries, tables), the tree being built and the file's tables.
     pub fn heap_bytes(&self) -> usize {
@@ -587,6 +599,7 @@ impl<L: Language> Parser<L> {
         let chameleon = Pending { node: root, kind, start: range.start, end: range.end, file_tokens: None, depth };
         self.depth = 0;
         self.stack_use = StackUse::default();
+        self.work = 0;
         self.begin_chameleon(&tree.text, &mut data, chameleon, tree.file_kind);
         self.bind_frames(&tree.text, &mut data, tree.file_kind);
         let body = data.take_exact();
@@ -615,6 +628,7 @@ impl<L: Language> Parser<L> {
             }
         }
         add(Counter::FileTokens, self.file.len() as u64);
+        self.work = self.file.len() as u64;
         let mut data = std::mem::take(&mut self.data);
         data.clear();
 
@@ -636,6 +650,7 @@ impl<L: Language> Parser<L> {
         }
         parse(frame);
         self.stack_use = L::frame_builder(frame).stack_use();
+        self.work += L::frame_builder(frame).work_tokens();
         let root = L::frame_builder(frame).begin_bind(&mut data, None);
         self.depth = 1;
         self.bind_frames(&text, &mut data, file_kind);
@@ -701,6 +716,7 @@ impl<L: Language> Parser<L> {
         L::parse_chameleon(p.kind, &mut chameleon);
         let builder = L::frame_builder(&mut self.frames[self.depth]);
         self.stack_use = self.stack_use.max(builder.stack_use());
+        self.work += builder.work_tokens();
         builder.begin_bind(data, Some(p.node));
         self.depth += 1;
     }
@@ -713,6 +729,7 @@ impl<L: Language> Parser<L> {
             Some((first, last)) => (&self.file.types[first..last], &self.file.starts[first..=last], 0),
             None => {
                 L::tokenize_into(&text[p.start..p.end], file_kind, &mut self.relexed);
+                self.work += self.relexed.len() as u64;
                 (&self.relexed.types, &self.relexed.starts, p.start as u32)
             }
         };

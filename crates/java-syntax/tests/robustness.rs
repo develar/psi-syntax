@@ -1,10 +1,12 @@
 //! Deeply nested and long inputs parse on a small stack in linear time: every recursive form of the Java parsers
 //! nested 100 000 deep, every left-associative chain of 100 000 operators, and the goldens under tiny nesting limits.
+//! Time is bounded as the parser's work (`Parser::work_tokens`, `psi_check::WorkBound`), which no load on the host
+//! moves.
 
 mod common;
 
-use java_syntax::{FileKind, LanguageLevel, Tree};
-use psi_check::{XorShift, check_leaves_are_text, check_links, limit, on_stack, same_subtree, too_deep_errors};
+use java_syntax::{FileKind, LanguageLevel, Parser, Tree};
+use psi_check::{WorkBound, XorShift, check_leaves_are_text, check_links, on_stack, per_byte, same_subtree, too_deep_errors};
 
 /// A field initializer.
 fn field(expr: &str) -> String {
@@ -147,22 +149,48 @@ const KIND: FileKind = FileKind { level: LanguageLevel::JDK_21_PREVIEW, entry: j
 /// The forms whose rolled-back attempt scans ahead at every level (see `lambda_parameter_recovery_is_bounded`).
 const SCANNING_FORMS: [&str; 2] = ["typed lambda reparse", "cast reparse"];
 
-/// Parses `text` twice on a `STACK` thread: the time of the first parse, the too-deep errors, the tree's depth; the
-/// tree is well formed and lossless, and the second parse gives the same tree (the limits are deterministic).
-fn parse_on_small_stack(name: &str, text: String) -> (std::time::Duration, usize, usize) {
+/// The work of a parse that reads each token a few times (`Parser::work_tokens`): the forms nested past the limit and
+/// the chains take at most 6 a byte.
+const ONE_PASS: WorkBound = WorkBound { per_byte: 8, floor: 0 };
+
+/// The work of a parse whose levels inside the nesting limit each scan the rest of the text (`SCANNING_FORMS`, and the
+/// mixes that hold them): about 210 a byte, whatever the depth past the limit.
+const A_SCAN_A_LEVEL: WorkBound = WorkBound { per_byte: 300, floor: 0 };
+
+/// What a parse on a `STACK` thread measured: the first parse's time (printed, not bounded: a loaded host moves it)
+/// and work (`Parser::work_tokens`), the text's length, the too-deep errors, the tree's depth.
+struct Parsed {
+    elapsed: std::time::Duration,
+    work: u64,
+    len: usize,
+    errors: usize,
+    depth: usize,
+}
+
+impl Parsed {
+    fn per_byte(&self) -> f64 {
+        per_byte(self.work, self.len)
+    }
+}
+
+/// Parses `text` twice on a `STACK` thread: the tree is well formed and lossless, and the second parse gives the same
+/// tree (the limits are deterministic).
+fn parse_on_small_stack(name: &str, text: String) -> Parsed {
     on_stack(name, move || {
+        let mut parser = Parser::new();
         let start = std::time::Instant::now();
-        let tree = Tree::parse(text.as_bytes(), KIND);
+        let tree = parser.parse(text.as_bytes(), KIND);
         let elapsed = start.elapsed();
+        let work = parser.work_tokens();
         check_tree(&tree, text.as_bytes());
         let again = Tree::parse(text.as_bytes(), KIND);
         assert!(same_subtree(&tree, tree.root(), &again, again.root()), "the second parse differs");
         let depth = tree.preorder(tree.root()).map(|(_, d)| d).max().unwrap_or(0);
-        (elapsed, too_deep_errors(&tree), depth)
+        Parsed { elapsed, work, len: text.len(), errors: too_deep_errors(&tree), depth }
     })
 }
 
-/// Every recursive form nested 100 000 deep parses on a 1 MB stack, in well under a second, into a well-formed,
+/// Every recursive form nested 100 000 deep parses on a 1 MB stack, in one pass (`ONE_PASS`), into a well-formed,
 /// lossless tree with the error "Code is too deeply nested" where the nesting passes a limit; the same text parses to
 /// the same tree again. PSI has no defined result here (javac and IntelliJ overflow their stacks).
 #[test]
@@ -184,14 +212,15 @@ fn deeply_nested_forms_parse_on_a_small_stack() {
         if SCANNING_FORMS.contains(&name) {
             continue;
         }
-        let (elapsed, errors, _) = parse_on_small_stack(name, text);
-        println!("{name}: {:.1} ms, {errors} too-deep errors", elapsed.as_secs_f64() * 1000.0);
-        assert!(errors > 0 || flat.contains(&name), "{name}: no error at the limit");
-        assert!(elapsed < limit(std::time::Duration::from_millis(2000)), "{name}: {elapsed:?}");
+        let p = parse_on_small_stack(name, text);
+        let ms = p.elapsed.as_secs_f64() * 1000.0;
+        println!("{name}: {ms:.1} ms, {:.2} work a byte, {} too-deep errors", p.per_byte(), p.errors);
+        assert!(p.errors > 0 || flat.contains(&name), "{name}: no error at the limit");
+        ONE_PASS.check(name, p.work, p.len).unwrap();
     }
 }
 
-/// Every left-associative chain of 100 000 operators, and every long list, parses in linear time on a 1 MB stack. A
+/// Every left-associative chain of 100 000 operators, and every long list, parses in one pass on a 1 MB stack. A
 /// binary operator's chain is one polyadic expression; a postfix, qualified, call, index, `instanceof` or qualified
 /// `new` chain wraps the expression so far at each operator (`precede`, constant time in the production list) and
 /// nests 100 000 deep in the tree without recursion. `a < a < …` tries a type with type arguments at every `a`,
@@ -202,10 +231,11 @@ fn long_chains_parse_in_linear_time() {
     let n = 100_000;
     let nested = ["instanceof", "postfix ++", "postfix --", "a.b", "a.f()", "a[0]", "a.new B()", "qualified names"];
     for (name, text) in chains(n) {
-        let (elapsed, _, depth) = parse_on_small_stack(name, text);
-        println!("{name}: {:.1} ms, depth {depth}", elapsed.as_secs_f64() * 1000.0);
-        assert!(depth > n || !nested.contains(&name), "{name}: depth {depth}");
-        assert!(elapsed < limit(std::time::Duration::from_millis(1000)), "{name}: {elapsed:?}");
+        let p = parse_on_small_stack(name, text);
+        let ms = p.elapsed.as_secs_f64() * 1000.0;
+        println!("{name}: {ms:.1} ms, {:.2} work a byte, depth {}", p.per_byte(), p.depth);
+        assert!(p.depth > n || !nested.contains(&name), "{name}: depth {}", p.depth);
+        ONE_PASS.check(name, p.work, p.len).unwrap();
     }
 }
 
@@ -216,10 +246,15 @@ fn long_chains_parse_in_linear_time() {
 fn lambda_parameter_recovery_is_bounded() {
     for name in SCANNING_FORMS {
         let text = nested_forms(10_000).into_iter().find(|(n, _)| *n == name).unwrap().1;
-        let (elapsed, errors, _) = parse_on_small_stack(name, text);
-        println!("{name}: {:.1} ms at 10 000 levels, {errors} too-deep errors", elapsed.as_secs_f64() * 1000.0);
-        assert!(errors > 0, "{name}: no error at the limit");
-        assert!(elapsed < limit(std::time::Duration::from_millis(10_000)), "{name}: {elapsed:?}");
+        let p = parse_on_small_stack(name, text);
+        println!(
+            "{name}: {:.1} ms at 10 000 levels, {:.2} work a byte, {} too-deep errors",
+            p.elapsed.as_secs_f64() * 1000.0,
+            p.per_byte(),
+            p.errors
+        );
+        assert!(p.errors > 0, "{name}: no error at the limit");
+        A_SCAN_A_LEVEL.check(name, p.work, p.len).unwrap();
     }
 }
 
@@ -258,9 +293,9 @@ fn random_mixes_parse_on_a_small_stack() {
     let mut rng = XorShift(0x2545F4914F6CDD1D);
     for _ in 0..40 {
         let text = field(&psi_check::nested_mix(forms, 3000, |n| (rng.next() % n as u64) as usize));
-        let (elapsed, errors, _) = parse_on_small_stack("mix", text);
-        assert!(errors > 0, "no error at the limit");
-        assert!(elapsed < limit(std::time::Duration::from_millis(2000)), "{elapsed:?}");
+        let p = parse_on_small_stack("mix", text);
+        assert!(p.errors > 0, "no error at the limit");
+        A_SCAN_A_LEVEL.check("mix", p.work, p.len).unwrap();
     }
 }
 

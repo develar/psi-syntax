@@ -61,7 +61,7 @@ path.
 | `java-syntax` | `TokenKind`, `NodeKind`, `TokenSet`, the Java and JavaDoc lexers, `Binder`, `SyntaxTreeBuilder` (the Java parsers' builder handle), `Java: Language`, the dumps, the parsers | `psi-builder` |
 | `csharp-syntax` | `SyntaxKind`, `TokenKind`, `NodeKind`, the generated node types and diagnostics, the lexer and directive parser, `SyntaxParser`, `LanguageParser`, `DocumentationCommentParser`, the green arena, `flatten`, `CSharp: TreeLanguage`, `Tree` with diagnostics, the dump | `psi-builder` |
 | `starlark-syntax` | `TokenKind`, `NodeKind`, `TokenSet`, the Starlark and indentation lexers, `Binder`, `Starlark: Language`, `FileKind`, the parser and PSI-compatible dump | `psi-builder` |
-| `psi-check` | the checks of a tree every language's tests and `ksdump` share (lossless leaves, links, equal subtrees, nesting and stack limits), the robustness tests' limits and deterministic generators | `psi-builder` |
+| `psi-check` | the checks of a tree every language's tests and `ksdump` share (lossless leaves, links, equal subtrees, nesting and stack limits), the robustness tests' work bound and deterministic generators | `psi-builder` |
 | `ksdump` | the binary | `kotlin-syntax`, `java-syntax`, `csharp-syntax`, `starlark-syntax`, `psi-check` |
 | `ab-pairs` | the A/B engine: interleaved pairs and their stopping rule (`pairs`, `stats`), the host's reservation (`reserve`), a child timed with its counters (`sys`); `ksdump-ab`, two ksdump binaries' `--bench` to a verdict; accio's `tools/bench` builds its A/B commands on it | nothing |
 | `lmdb-env` | an LMDB environment the processes of one host share (`Store`, `Config`, `Table`): one per directory in a process, opens and closes under `open.lock`, a semaphore set of its own on macOS (`semaphore`), reader slots per transaction, dead readers cleared, versioned and retired tables, a full map clearing the whole environment (the tables its process holds emptied, every other one dropped, in one transaction, the map grown by the clear's own pages where it has no room for them, the live pages measured over every table) and its batch retried, a map another process filled past this one's mapped again; accio's forward store and Branch Deck's object cache | nothing (heed) |
@@ -451,11 +451,11 @@ error's marker as the construct the caller parsed).
   lie inside the one around them), and the bracket counts, only compared with each other and with 1, from whether a
   `[` is inside.
 
-`tests/robustness.rs` (Java) parses 80 recursive forms nested 100 000 deep on a 1 MB stack (each under 110 ms; two
-more at 10 000: see "Open items"), 44 chains and lists of 100 000 operators or elements (each under 70 ms), 40 random
-mixes of 26 expression forms 3000 deep, random bytes and fragments, and every golden with limits 1 to 13 (lossless,
-`parse_body` equal to the full parse's subtree); the gate runs `--check-bodies` on the Java corpora at the default
-limit and at 3.
+`tests/robustness.rs` (Java) parses 80 recursive forms nested 100 000 deep on a 1 MB stack (each at most 6 tokens of
+work a byte, `Parser::work_tokens`; two more at 10 000, 212 a byte: see "Open items"), 44 chains and lists of 100 000
+operators or elements (each at most 3.5 a byte), 40 random mixes of 26 expression forms 3000 deep, random bytes and
+fragments, and every golden with limits 1 to 13 (lossless, `parse_body` equal to the full parse's subtree); the gate
+runs `--check-bodies` on the Java corpora at the default limit and at 3.
 
 ### C# (`csharp-syntax`)
 
@@ -666,12 +666,14 @@ failure is its only answer to an input it will not parse.
 - **Known deviations.** 100 000 `a < a < …` fail as too deep (`ScanType` recurses at each `<`; Roslyn's does too,
   without a guard); the 17 `?[` above; the lexer's `MAX_NESTED_SCAN_DEPTH`.
 
-`tests/robustness.rs` (C#) parses 153 recursive forms nested 100 000 deep on a 1 MB stack (each under 220 ms), 135
-chains and lists of 100 000 (each under 120 ms; a qualified name or a member access of 100 000 parts in each place a
-name is parsed, directive conditions of 100 000 operands, whose branch is the one Roslyn's evaluation takes), 20 speculative forms at 250, 1000 and 100 000 levels (each under
-225 ms), literals nested in speculative forms at 8, 16 and 24 levels (each under 250 ms), 40 random mixes of 38 forms
-3000 deep, the lexer's deep forms, and random bytes and fragments at every entry, language version and documentation
-mode; each tree is lossless, in preorder, and the same on a second parse.
+`tests/robustness.rs` (C#) parses 153 recursive forms nested 100 000 deep on a 1 MB stack (at most 5 tokens and 230
+bytes of records a byte, `Parser::work_tokens` and `arena_bytes`, the speculative ones within twice the budgets), 135
+chains and lists of 100 000 (the same; a qualified name or a member access of 100 000 parts in each place a name is
+parsed, directive conditions of 100 000 operands, whose branch is the one Roslyn's evaluation takes), 20 speculative
+forms at 250, 1000 and 100 000 levels (within twice the budgets), literals nested in speculative forms at 8, 16 and 24
+levels (at most 7.1 bytes of records a byte: made once), 40 random mixes of 38 forms 3000 deep, the lexer's deep forms,
+and random bytes and fragments at every entry, language version and documentation mode; each tree is lossless, in
+preorder, and the same on a second parse.
 
 ### C# deviations
 

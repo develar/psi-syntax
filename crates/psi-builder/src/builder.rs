@@ -528,6 +528,10 @@ pub struct PsiBuilderImpl<L: Language> {
     /// Whether a token of this builder was remapped from or to a brace of `Language::BLOCK_BRACES` (the pairs, made
     /// from the lexer's tokens, may then be wrong for it).
     brace_remapped: bool,
+    /// The work of this builder's parse in tokens (not in the Java; `work_tokens`): the tokens lexed for it when they
+    /// are not the file's, the tokens `advance_lexer` consumed, again after every rollback, and the tokens a balanced
+    /// block skip stepped over.
+    work: u64,
 }
 
 /// `PsiBuilderImpl::brace_pairs` of an opening brace that no brace closes.
@@ -598,6 +602,7 @@ impl<L: Language> Default for PsiBuilderImpl<L> {
             shared_block_closers: None,
             brace_pairs: None,
             brace_remapped: false,
+            work: 0,
         };
         builder.reset(Arc::from(&[][..]), 0, 0, None);
         builder
@@ -667,6 +672,7 @@ impl<L: Language> PsiBuilderImpl<L> {
         self.shared_block_closers = None;
         self.brace_pairs = None;
         self.brace_remapped = false;
+        self.work = if file_token.is_none() { lexeme_count as u64 } else { 0 };
         self.refresh(true);
     }
 
@@ -773,6 +779,14 @@ impl<L: Language> PsiBuilderImpl<L> {
     /// The deepest level the parse counted and the most stack its levels took (see `crate::stack`).
     pub fn stack_use(&self) -> StackUse {
         StackUse { levels: self.deepest_level, bytes: self.stack.used_to(self.lowest_frame) }
+    }
+
+    /// The work of the parse in tokens (`work`, with the tokens `balanced_block_end` counted): what a parse's time
+    /// is linear in, counted where the parser repeats work (each rollback's tokens consumed again, each scan's steps),
+    /// so a bound on it is a bound on the time that no load on the host moves (`Parser::work_tokens`).
+    #[doc(hidden)]
+    pub fn work_tokens(&self) -> u64 {
+        self.work + self.block_scanned as u64
     }
 
     /// Enters a nested construct (not in the Java): false, with nothing entered, when that would pass a limit or the
@@ -1100,6 +1114,7 @@ impl<L: Language> PsiBuilderImpl<L> {
     /// `advanceLexer()`.
     pub fn advance_lexer(&mut self) {
         add(Counter::Advance, 1);
+        self.work += 1;
         if self.eof() {
             return;
         }
@@ -1134,6 +1149,7 @@ impl<L: Language> PsiBuilderImpl<L> {
             let stepped = self.lex_types[start..i].iter().filter(|&&t| !L::is_whitespace_or_comment(t)).count();
             add(Counter::BalancedSkipTokens, stepped as u64);
         }
+        self.work += (i - start) as u64;
         self.current_lexeme = i;
         self.checked = false;
         self.refresh(true);

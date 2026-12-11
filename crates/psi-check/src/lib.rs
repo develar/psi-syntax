@@ -1,7 +1,7 @@
 //! What the parsers' tests and `ksdump` check of a tree, the same for every language over `psi_builder::Tree`: the
 //! leaves are the text, the links agree, two subtrees are the same, the nesting and stack limits hold; and what their
-//! robustness tests share: the wall-clock limits, the small stack, deterministic generators and the inputs built from
-//! them.
+//! robustness tests share: the bound on a parse's work, the small stack, deterministic generators and the inputs built
+//! from them; and the wall-clock limits of the getter tests.
 
 use std::path::PathBuf;
 use std::time::Duration;
@@ -9,10 +9,47 @@ use std::time::Duration;
 use psi_builder::stack::StackUse;
 use psi_builder::{Language, NodeId, Parser, Tree, TreeLanguage};
 
-/// A wall-clock limit of these tests, multiplied by `PSI_SYNTAX_TIME_SCALE` (accio's CI sets it for its shared runners);
-/// unset, the limit as measured on a developer's machine, which `scripts/gate.sh` holds.
+/// A wall-clock limit of the getter tests (`java-syntax`'s `psi.rs`, `csharp-syntax`'s `syntax_getters.rs`), multiplied by
+/// `PSI_SYNTAX_TIME_SCALE` where a slow host sets it; unset (as in accio's CI, whose light set runs them), the limit
+/// as measured on a developer's machine, with a margin of orders of magnitude. A parse is bounded by its work instead
+/// (`WorkBound`).
 pub fn limit(limit: Duration) -> Duration {
     limit * std::env::var("PSI_SYNTAX_TIME_SCALE").ok().and_then(|s| s.parse::<u32>().ok()).unwrap_or(1)
+}
+
+/// A bound on the work of a parse linear in its text: `per_byte` units of work a byte, at least `floor`. The work is
+/// what the parser counts of what it does (`work_tokens`: tokens lexed and consumed, again after every rollback; C#'s
+/// `arena_bytes` too), which a parse's time is linear in. Unlike a time, it is the same on any host however loaded,
+/// so the bound holds or fails there alike; a parse whose work grows as the square of its depth passes it at any
+/// constant once the text is long enough. Uncounted, so unguarded: a cost inside the builder's own structures per
+/// operation (an array in place of the production list under `precede`, a `closers_table` made again per call) and
+/// the steps of `look_ahead` and `raw_lookup` (Kotlin's `skip_question_marks_before_double_colon` looks ahead over a
+/// run of `?` once per `?`, quadratic in the run).
+#[derive(Copy, Clone, Debug)]
+pub struct WorkBound {
+    pub per_byte: u64,
+    pub floor: u64,
+}
+
+impl WorkBound {
+    /// The bound of a text of `text_len` bytes.
+    pub fn of(&self, text_len: usize) -> u64 {
+        (text_len as u64).saturating_mul(self.per_byte).max(self.floor)
+    }
+
+    /// `work` of a parse of a text of `text_len` bytes, within the bound or a failure naming `what`.
+    pub fn check(&self, what: &str, work: u64, text_len: usize) -> Result<(), String> {
+        let bound = self.of(text_len);
+        if work <= bound {
+            return Ok(());
+        }
+        Err(format!("{what}: {work} for {text_len} bytes, {:.2} a byte, past {bound}", per_byte(work, text_len)))
+    }
+}
+
+/// `work` per byte of a text of `text_len` bytes, as the tests print it.
+pub fn per_byte(work: u64, text_len: usize) -> f64 {
+    work as f64 / text_len.max(1) as f64
 }
 
 /// The stack a parse is promised to fit (AGENTS.md, "The consumer contract"): 1 MB in a release build; a debug build's

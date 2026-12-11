@@ -5,7 +5,7 @@ mod common;
 
 use kotlin_syntax::dump::psi_to_string;
 use kotlin_syntax::{FileKind, NodeId, Tree};
-use psi_check::{XorShift, check_leaves_are_text, limit, on_stack, too_deep_errors};
+use psi_check::{WorkBound, XorShift, check_leaves_are_text, on_stack, per_byte, too_deep_errors};
 
 /// The leaves of the tree, in order, are the whole text, and node ids are in preorder.
 fn check_lossless(text: &[u8], kind: FileKind) {
@@ -111,6 +111,16 @@ fn random_bytes_and_fragments_parse() {
     }
 }
 
+/// The work of a parse that reads each token a few times (`Parser::work_tokens`): the forms nested past the limit and
+/// the chains take at most 3 a byte.
+const ONE_PASS: WorkBound = WorkBound { per_byte: 8, floor: 0 };
+
+/// The forms nested as bodies (a block or a lambda, `NESTING_CHAMELEON` levels each): every body inside the nesting
+/// limit steps over the body inside it (`KotlinParsing::advance_balanced_block`), so the work is the bodies inside the
+/// limit times the text, about 120 to 210 a byte whatever the depth past it.
+const BODY_FORMS: [&str; 4] = ["lambdas", "blocks", "local functions", "try"];
+const A_SCAN_A_BODY: WorkBound = WorkBound { per_byte: 300, floor: 0 };
+
 /// The checks of `check_lossless` but the dump, whose indentation is quadratic in the depth: ids in preorder, the
 /// navigation consistent with the parent links, the leaves the whole text.
 fn check_tree(tree: &Tree, text: &[u8]) {
@@ -119,19 +129,35 @@ fn check_tree(tree: &Tree, text: &[u8]) {
     check_leaves_are_text(tree, text);
 }
 
-/// Parses `text` on a `STACK` thread named `name`: the time of the parse, the tree well formed and lossless, and what
-/// `measure` makes of it.
+/// What a parse on a `STACK` thread measured: its time (printed, not bounded: a loaded host moves it) and work
+/// (`Parser::work_tokens`), the text's length, and what the test's `measure` made of the tree.
+struct Parsed<T> {
+    elapsed: std::time::Duration,
+    work: u64,
+    len: usize,
+    measured: T,
+}
+
+impl<T> Parsed<T> {
+    fn print(&self, name: &str, what: impl std::fmt::Display) {
+        let per_byte = per_byte(self.work, self.len);
+        println!("{name}: {} ms, {per_byte:.2} work a byte, {what}", self.elapsed.as_millis());
+    }
+}
+
+/// Parses `text` on a `STACK` thread named `name`: the tree well formed and lossless, and what `measure` makes of it.
 fn parse_on_small_stack<T: Send + 'static>(
     name: &str,
     text: String,
     measure: impl FnOnce(&Tree) -> T + Send + 'static,
-) -> (std::time::Duration, T) {
+) -> Parsed<T> {
     on_stack(name, move || {
+        let mut parser = kotlin_syntax::Parser::new();
         let start = std::time::Instant::now();
-        let tree = Tree::parse(text.as_bytes(), FileKind::Kt);
+        let tree = parser.parse(text.as_bytes(), FileKind::Kt);
         let elapsed = start.elapsed();
         check_tree(&tree, text.as_bytes());
-        (elapsed, measure(&tree))
+        Parsed { elapsed, work: parser.work_tokens(), len: text.len(), measured: measure(&tree) }
     })
 }
 
@@ -163,7 +189,7 @@ fn nested_forms(n: usize) -> Vec<(&'static str, String)> {
     ]
 }
 
-/// Every recursive form nested 100 000 deep parses on a 1 MB stack, in well under a second, into a well-formed,
+/// Every recursive form nested 100 000 deep parses on a 1 MB stack, in work linear in the text, into a well-formed,
 /// lossless tree with the error "Code is too deeply nested" where the nesting passes the limit; the same text parses
 /// to the same tree again (the limit is deterministic). PSI has no defined result here (kotlinc overflows its stack).
 #[test]
@@ -171,16 +197,19 @@ fn deeply_nested_forms_parse_on_a_small_stack() {
     let forms = nested_forms(100_000);
     for (name, text) in forms {
         let again = text.clone();
-        let (elapsed, errors) = parse_on_small_stack(name, text, move |tree| {
+        let parsed = parse_on_small_stack(name, text, move |tree| {
             let again = Tree::parse(again.as_bytes(), FileKind::Kt);
             assert!((0..tree.len() as u32).map(NodeId).all(|i| tree.kind(i) == again.kind(i)
                 && tree.range(i) == again.range(i)
                 && tree.parent(i) == again.parent(i)));
             too_deep_errors(tree)
         });
+        let errors = parsed.measured;
+        parsed.print(name, format_args!("{errors} too-deep errors"));
         // A doc comment's `/**` nests in the lexer, not the parser.
         assert!(errors > 0 || name == "doc comments", "{name}: no error at the limit");
-        assert!(elapsed < limit(std::time::Duration::from_millis(2000)), "{name}: {elapsed:?}");
+        let bound = if BODY_FORMS.contains(&name) { A_SCAN_A_BODY } else { ONE_PASS };
+        bound.check(name, parsed.work, parsed.len).unwrap();
     }
 }
 
@@ -210,9 +239,10 @@ fn tiny_nesting_limits_keep_trees_lossless() {
     }
 }
 
-/// Every left-associative chain of 100 000 operators parses in linear time on a 1 MB stack: each operator wraps the
-/// expression so far (`precede`), which the production list does in constant time, and the tree nests 100 000 deep
-/// without recursion. Before the list, `a+a+…` took 4.67 s for 100 000 operators.
+/// Every left-associative chain of 100 000 operators parses in one pass (`ONE_PASS`) on a 1 MB stack: each operator
+/// wraps the expression so far (`precede`), which the production list does in constant time, and the tree nests
+/// 100 000 deep without recursion. Before the list, `a+a+…` took 4.67 s for 100 000 operators: a cost inside the
+/// builder's structures, which its work in tokens does not count.
 #[test]
 fn long_left_associative_chains_parse_in_linear_time() {
     let n = 100_000;
@@ -237,11 +267,12 @@ fn long_left_associative_chains_parse_in_linear_time() {
         ("assignments", format!("fun f() {{ a{} }}\n", " = a".repeat(n))),
     ];
     for (name, text) in chains {
-        let (elapsed, depth) =
+        let parsed =
             parse_on_small_stack(name, text, |tree| tree.preorder(tree.root()).map(|(_, d)| d).max().unwrap_or(0));
-        println!("{name}: {} ms, depth {depth}", elapsed.as_millis());
+        let depth = parsed.measured;
+        parsed.print(name, format_args!("depth {depth}"));
         assert!(depth > n, "{name}: depth {depth}");
-        assert!(elapsed < limit(std::time::Duration::from_millis(1000)), "{name}: {elapsed:?}");
+        ONE_PASS.check(name, parsed.work, parsed.len).unwrap();
     }
 }
 

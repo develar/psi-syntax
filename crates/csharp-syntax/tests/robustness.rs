@@ -1,7 +1,8 @@
 //! Any bytes parse without a panic into a lossless tree on a 1 MB stack: random bytes and random fragments of C#, every
 //! recursive form of the parser and the lexer nested 100 000 deep, every chain and list of 100 000 elements in linear
 //! time, and the speculative forms (generic `<`, lambdas, casts, patterns, out variables) with their re-parses bounded.
-//! The leaves tile the text, ids are in preorder and the links agree, a second parse gives the same tree, the lexer dump
+//! Time is bounded as the parse's work (`Parser::work_tokens`, `Parser::arena_bytes`, `psi_check::WorkBound`), which
+//! no load on the host moves. The leaves tile the text, ids are in preorder and the links agree, a second parse gives the same tree, the lexer dump
 //! and the tree dump run. The lexer is Roslyn's (its recursive scanners nest to `MAX_NESTED_SCAN_DEPTH`), and so is the
 //! parser: past `MAX_RECURSION_DEPTH` levels of `_recursionDepth` it fails as Roslyn's does on an exhausted stack
 //! (`CreateForGlobalFailure`: the whole text one skipped `BadToken`, `ERR_InsufficientStack`); DESIGN.md, "C# nesting",
@@ -15,7 +16,7 @@ use csharp_syntax::dump::{lex_to_string, tree_to_string};
 use csharp_syntax::parser::MAX_RECURSION_DEPTH;
 use csharp_syntax::psi_builder::stack::{self, STACK_BUDGET};
 use csharp_syntax::{DocumentationMode, Entry, ErrorCode, FileKind, LanguageVersion, NodeId, Parser, Tree};
-use psi_check::{Rng, STACK, check_links, limit, on_stack};
+use psi_check::{Rng, STACK, WorkBound, check_links, on_stack, per_byte};
 
 /// The tree is lossless and consistent: the token leaves, in order, are the text; ids are preorder; every node's range
 /// covers its children's; the child and sibling links agree with the parent links.
@@ -50,13 +51,68 @@ fn insufficient_stack(tree: &Tree) -> bool {
     tree.diagnostics().iter().any(|d| d.code == ErrorCode::ERR_InsufficientStack)
 }
 
-/// What a parse on a `STACK` thread measured: the first parse's time, whether it failed as an exhausted stack does,
-/// the tree's depth and size.
+/// What a parse on a `STACK` thread measured: the first parse's time (printed, not bounded: a loaded host moves it)
+/// and work (`Parser::work_tokens`, `Parser::arena_bytes`), the text's length, whether it failed as an exhausted stack
+/// does, the tree's depth and size.
 struct Parsed {
     elapsed: Duration,
+    work: Work,
+    len: usize,
     too_deep: bool,
     depth: usize,
     nodes: usize,
+}
+
+/// The two halves of a parse's work: the tokens its parsers consumed, again after every reset, and the bytes of the
+/// records it made, the garbage of rolled-back speculation included.
+#[derive(Copy, Clone)]
+struct Work {
+    tokens: u64,
+    arena_bytes: u64,
+}
+
+/// Bounds on both halves of a parse's work (`Work`).
+struct WorkBounds {
+    tokens: WorkBound,
+    arena_bytes: WorkBound,
+}
+
+/// A parse that reads each token a few times: the forms nested past the limit (`SPECULATIVE` aside) and the chains
+/// (`TOO_DEEP_CHAINS` aside) consume at most 5 tokens and make at most 230 bytes of records a byte.
+const ONE_PASS: WorkBounds = WorkBounds {
+    tokens: WorkBound { per_byte: 8, floor: 0 },
+    arena_bytes: WorkBound { per_byte: 320, floor: 0 },
+};
+
+/// A parse that speculates at every level: its work is what the parser's budgets let it do before it abandons the
+/// parse, twice each budget: 16 tokens a byte and at least 2^20 (`green::work_budget_for`), charged at each reset, so
+/// a parse passes it by the tokens since the last (a text's tokens at most); 256 bytes of records a byte and at least
+/// 256 MiB (`green::budget_for`), checked where a buffer doubles, so the records reach up to twice it.
+const BUDGETED: WorkBounds = WorkBounds {
+    tokens: WorkBound { per_byte: 32, floor: 2 << 20 },
+    arena_bytes: WorkBound { per_byte: 512, floor: 512 << 20 },
+};
+
+/// A literal met again in speculation is charged the tokens it took when it was made (`ParsedStrings`), so its tokens
+/// are those of a parse that makes it again, up to the budget; its records are made once: at most 8 bytes a byte.
+const LITERALS_MADE_ONCE: WorkBounds =
+    WorkBounds { tokens: BUDGETED.tokens, arena_bytes: WorkBound { per_byte: 16, floor: 0 } };
+
+impl Parsed {
+    /// The failures of the work against `bounds`, named `name`.
+    fn check(&self, name: &str, bounds: &WorkBounds, failures: &mut Vec<String>) {
+        failures.extend(bounds.tokens.check(&format!("{name} tokens"), self.work.tokens, self.len).err());
+        failures.extend(bounds.arena_bytes.check(&format!("{name} arena bytes"), self.work.arena_bytes, self.len).err());
+    }
+
+    /// The work a byte, printed.
+    fn per_byte(&self) -> String {
+        format!(
+            "{:.2} tokens and {:.1} arena bytes a byte",
+            per_byte(self.work.tokens, self.len),
+            per_byte(self.work.arena_bytes, self.len)
+        )
+    }
 }
 
 /// Parses `text` twice on a `STACK` thread: the tree is well formed and lossless, and the second parse (by the same,
@@ -67,11 +123,12 @@ fn parse_on_small_stack(name: &str, text: String, file_kind: FileKind) -> Parsed
         let start = Instant::now();
         let tree = parser.parse(text.as_bytes(), file_kind);
         let elapsed = start.elapsed();
+        let work = Work { tokens: parser.work_tokens(), arena_bytes: parser.arena_bytes() as u64 };
         check(&tree, text.as_bytes());
         let again = parser.parse(text.as_bytes(), file_kind);
         assert!(same_tree(&tree, &again), "the second parse differs");
         let depth = tree.preorder(tree.root()).map(|(_, d)| d).max().unwrap_or(0);
-        Parsed { elapsed, too_deep: insufficient_stack(&tree), depth, nodes: tree.len() }
+        Parsed { elapsed, work, len: text.len(), too_deep: insufficient_stack(&tree), depth, nodes: tree.len() }
     })
 }
 
@@ -406,9 +463,9 @@ const SPECULATIVE: [&str; 20] = [
     "conditionals in the middle",
 ];
 
-/// Every recursive form nested 100 000 deep parses on a 1 MB stack, in under a second, into a well-formed, lossless
-/// tree; past the limit the parse fails as Roslyn's does when its stack runs out; the same text parses to the same tree
-/// again.
+/// Every recursive form nested 100 000 deep parses on a 1 MB stack, in one pass (`ONE_PASS`; a `SPECULATIVE` form
+/// within the budgets, `BUDGETED`), into a well-formed, lossless tree; past the limit the parse fails as Roslyn's does
+/// when its stack runs out; the same text parses to the same tree again.
 #[test]
 fn deeply_nested_forms_parse_on_a_small_stack() {
     let n = 100_000;
@@ -432,13 +489,13 @@ fn deeply_nested_forms_parse_on_a_small_stack() {
         "active if directives",
         "regions",
     ];
-    let mut slowest = (Duration::ZERO, "");
     let mut failures = Vec::new();
     for (name, text) in nested_forms(n) {
         let parsed = parse_on_small_stack(name, text, FileKind::default());
         println!(
-            "{name}: {:.1} ms, depth {}, {} nodes{}",
+            "{name}: {:.1} ms, {}, depth {}, {} nodes{}",
             parsed.elapsed.as_secs_f64() * 1000.0,
+            parsed.per_byte(),
             parsed.depth,
             parsed.nodes,
             if parsed.too_deep { ", too deep" } else { "" }
@@ -446,12 +503,8 @@ fn deeply_nested_forms_parse_on_a_small_stack() {
         if !parsed.too_deep && !flat.contains(&name) {
             failures.push(format!("{name}: no failure at the limit"));
         }
-        if parsed.elapsed >= limit(Duration::from_secs(1)) {
-            failures.push(format!("{name}: {:?}", parsed.elapsed));
-        }
-        slowest = slowest.max((parsed.elapsed, name));
+        parsed.check(name, if SPECULATIVE.contains(&name) { &BUDGETED } else { &ONE_PASS }, &mut failures);
     }
-    println!("slowest: {} {:?}", slowest.1, slowest.0);
     assert!(failures.is_empty(), "{failures:#?}");
 }
 
@@ -460,9 +513,10 @@ fn deeply_nested_forms_parse_on_a_small_stack() {
 /// 17 of them reach it).
 const TOO_DEEP_CHAINS: [&str; 3] = ["<", "<, no spaces", "a?[0]"];
 
-/// Every chain of 100 000 operators and every list of 100 000 elements parses in linear time on a 1 MB stack: a
-/// binary operator's chain is built in a loop (`ParseExpressionContinued`), a postfix chain wraps the expression so
-/// far in a loop (`ParsePostFixExpression`), and the tree, 100 000 deep, is flattened without recursion.
+/// Every chain of 100 000 operators and every list of 100 000 elements parses in one pass (`ONE_PASS`; the
+/// `TOO_DEEP_CHAINS` within the budgets) on a 1 MB stack: a binary operator's chain is built in a loop
+/// (`ParseExpressionContinued`), a postfix chain wraps the expression so far in a loop (`ParsePostFixExpression`), and
+/// the tree, 100 000 deep, is flattened without recursion.
 #[test]
 fn long_chains_parse_in_linear_time() {
     let n = 100_000;
@@ -471,8 +525,9 @@ fn long_chains_parse_in_linear_time() {
         let small = text.len();
         let parsed = parse_on_small_stack(name, text, FileKind::default());
         println!(
-            "{name}: {:.1} ms, depth {}, {} nodes, {:.1} MB/s{}",
+            "{name}: {:.1} ms, {}, depth {}, {} nodes, {:.1} MB/s{}",
             parsed.elapsed.as_secs_f64() * 1000.0,
+            parsed.per_byte(),
             parsed.depth,
             parsed.nodes,
             small as f64 / parsed.elapsed.as_secs_f64() / 1e6,
@@ -481,9 +536,7 @@ fn long_chains_parse_in_linear_time() {
         if parsed.too_deep != TOO_DEEP_CHAINS.contains(&name) {
             failures.push(format!("{name}: too deep {}", parsed.too_deep));
         }
-        if parsed.elapsed >= limit(Duration::from_secs(1)) {
-            failures.push(format!("{name}: {:?}", parsed.elapsed));
-        }
+        parsed.check(name, if TOO_DEEP_CHAINS.contains(&name) { &BUDGETED } else { &ONE_PASS }, &mut failures);
     }
     assert!(failures.is_empty(), "{failures:#?}");
 }
@@ -521,8 +574,8 @@ fn long_directive_conditions_evaluate_on_a_small_stack() {
 /// Where Roslyn speculates, each level of a nested form may scan or parse what follows it before it is rolled back:
 /// `a?[a?[…` parses the rest twice at every level (Roslyn did not finish 900 levels in 25 minutes), `[[[…` parses
 /// an attribute list over the rest at every level. The work budget (`green::work_budget_for`) bounds every parse:
-/// past it the parse fails as it does when the stack runs out. Each form at 250, 1000 and 100 000 levels parses in
-/// under a second; the time per level is printed.
+/// past it the parse fails as it does when the stack runs out. Each form at 250, 1000 and 100 000 levels stays within
+/// twice the budgets (`BUDGETED`); the time per level is printed.
 #[test]
 fn speculation_is_bounded() {
     let mut failures = Vec::new();
@@ -531,9 +584,8 @@ fn speculation_is_bounded() {
         for n in [250, 1000, 100_000] {
             let text = nested_forms(n).into_iter().find(|(f, _)| *f == name).unwrap().1;
             let parsed = parse_on_small_stack(name, text, FileKind::default());
-            if parsed.elapsed >= limit(Duration::from_secs(1)) {
-                failures.push(format!("{name} at {n} levels: {:?}", parsed.elapsed));
-            }
+            parsed.check(&format!("{name} at {n} levels"), &BUDGETED, &mut failures);
+            println!("{name} {n}: {}", parsed.per_byte());
             times.push((n, parsed.elapsed, parsed.too_deep));
         }
         let row: Vec<String> = times
@@ -554,8 +606,8 @@ fn speculation_is_bounded() {
 
 /// A literal in the holes of literals each in a speculative form (`a ? [` parses what follows twice) is met twice as
 /// often at every level: it is made into an expression once (`ParsedStrings`), where it was made, scanned and its holes
-/// lexed at every meeting (16 levels around a 20 KB string took 5.2 s, each level doubling). Each form at 8, 16 and 24
-/// levels parses in under a quarter of a second.
+/// lexed at every meeting (16 levels around a 20 KB string took 5.2 s, each level doubling, and made 3 100 to 4 500
+/// bytes of records a byte). Each form at 8, 16 and 24 levels makes its records once (`LITERALS_MADE_ONCE`).
 #[test]
 fn literals_nested_in_speculation_are_made_once() {
     let forms = [("$\"{a ? [", "]}\""), ("$\"\"\"{[(", ")]}\"\"\""), ("$@\"{f(a = ", ")}\"")];
@@ -564,10 +616,8 @@ fn literals_nested_in_speculation_are_made_once() {
         for n in [8, 16, 24] {
             let text = field(&format!("{}\"{}\"{}", open.repeat(n), "x".repeat(20_000), close.repeat(n)));
             let parsed = parse_on_small_stack(open, text, FileKind::default());
-            println!("{open} {n} levels: {:.2} ms", parsed.elapsed.as_secs_f64() * 1e3);
-            if parsed.elapsed >= limit(Duration::from_millis(250)) {
-                failures.push(format!("{open} at {n} levels: {:?}", parsed.elapsed));
-            }
+            println!("{open} {n} levels: {:.2} ms, {}", parsed.elapsed.as_secs_f64() * 1e3, parsed.per_byte());
+            parsed.check(&format!("{open} at {n} levels"), &LITERALS_MADE_ONCE, &mut failures);
         }
     }
     assert!(failures.is_empty(), "{failures:#?}");
@@ -624,7 +674,10 @@ fn random_mixes_parse_on_a_small_stack() {
     for round in 0..40 {
         let text = field(&psi_check::nested_mix(forms, 3000, |n| rng.below(n)));
         let parsed = parse_on_small_stack(&format!("mix {round}"), text, FileKind::default());
-        assert!(parsed.elapsed < limit(Duration::from_secs(1)), "round {round}: {:?}", parsed.elapsed);
+        println!("mix {round}: {}", parsed.per_byte());
+        let mut failures = Vec::new();
+        parsed.check(&format!("round {round}"), &BUDGETED, &mut failures);
+        assert!(failures.is_empty(), "{failures:#?}");
         too_deep += usize::from(parsed.too_deep);
     }
     // an interpolated string past the lexer's `MAX_NESTED_SCAN_DEPTH` takes the rest of the line as its text, short of
