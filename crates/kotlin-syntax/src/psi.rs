@@ -201,7 +201,7 @@ pub const ANONYMOUS_STRING: &str = "<anonymous>";
 // ---- KtModifierListOwner, KtModifierList --------------------------------------------------------------------------
 
 /// `instanceof KtDeclaration`: the node types whose PSI class is a declaration (`GetterOracle.java --classes`).
-fn is_kt_declaration(tree: &Tree, id: NodeId) -> bool {
+pub fn is_kt_declaration(tree: &Tree, id: NodeId) -> bool {
     matches!(
         tree.node_kind(id),
         Some(
