@@ -1047,6 +1047,12 @@ pub fn kt_property_get_delegate_expression(tree: &Tree, property: NodeId) -> Opt
     child_expression(tree, kt_property_get_delegate(tree, property)?)
 }
 
+/// `KtDelegatedSuperTypeEntry.getDelegateExpression`: the expression after `by` (`Impl(x)` of `I by Impl(x)`), the
+/// entry's first `KtExpression` child (its type reference is none).
+pub fn kt_delegated_super_type_entry_get_delegate_expression(tree: &Tree, entry: NodeId) -> Option<NodeId> {
+    child_expression(tree, entry)
+}
+
 /// `KtProperty.getAccessors` (KtProperty.java:179): the `PROPERTY_ACCESSOR` children.
 pub fn kt_property_get_accessors(tree: &Tree, property: NodeId) -> impl Iterator<Item = NodeId> + '_ {
     children_of(tree, class_of(tree, property, &[PROPERTY]), PROPERTY_ACCESSOR)
