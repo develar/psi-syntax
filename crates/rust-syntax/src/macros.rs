@@ -319,6 +319,13 @@ impl Expansion {
         &self.root
     }
 
+    /// The expansion with `root`, an edit of its tree whose text is as long as the tree's at every offset (whitespace
+    /// in place of the tokens of an item no build compiles): `written` answers by the offset, which the edit keeps.
+    pub fn with_root(self, root: SyntaxNode) -> Expansion {
+        debug_assert_eq!(root.text_range(), self.root.text_range());
+        Expansion { root, ..self }
+    }
+
     /// The tokens of the expansion, what a consumer's budget counts.
     pub fn tokens(&self) -> usize {
         self.tokens
