@@ -237,13 +237,17 @@ fn verbatim_as(call: &ast::MacroCall, origin: Origin<'_>, entry: TopEntryPoint) 
     clean.then_some(Expansion { root, spans, tokens })
 }
 
-/// A call's input read as statements: the commas between its top-level arguments (`assert_eq!(a.f(), 1)`, `vec![x, y]`)
-/// become the `;` between statements, each at its comma's span; a comma inside brackets stays.
+/// A call's input read as statements, as rustc's `$($e:expr),*` reads a list of arguments (`assert_eq!(a.f(), 1)`,
+/// `vec![x, y]`): the commas between the expressions (`separators`) become the `;` between statements, each at its
+/// comma's span. A comma the expression parser takes into an expression stays: a turbofish's (`Ok::<_, E>(x)`), a
+/// qualified path's type (`<HashMap<K, V>>::new()`), a closure's parameters (`|a, b| a + b`), any comma in brackets. An
+/// input that is no list of expressions (`matches!(x, P if g)`, `x; n`) has every comma at its top level replaced.
 fn statements(tt: ra_ap_tt::TopSubtree) -> ra_ap_tt::TopSubtree {
     use ra_ap_tt::{Leaf, Punct, TokenTree};
+    let separators = separators(&tt);
     let commas: Vec<(usize, Punct)> = levelled(&tt)
         .filter_map(|(i, top, t)| match t {
-            TokenTree::Leaf(Leaf::Punct(p)) if p.char == ',' && top => Some((i, p)),
+            TokenTree::Leaf(Leaf::Punct(p)) if p.char == ',' && top && separators.as_ref().is_none_or(|s| s.contains(&p.span)) => Some((i, p)),
             _ => None,
         })
         .collect();
@@ -258,6 +262,34 @@ fn statements(tt: ra_ap_tt::TopSubtree) -> ra_ap_tt::TopSubtree {
         serialized[i + 1] = Leaf::Punct(Punct { char: ';', spacing: p.spacing, span: p.span }).into();
     }
     ra_ap_tt::TopSubtree::from_serialized(serialized)
+}
+
+/// The commas between the expressions the input of call `call` of the file lists (`separators`), at their bytes of the
+/// file; None for an input that is no list of expressions. The arena's reader of an input (accio's `exprs`) splits it
+/// at these, as `verbatim_statements` does.
+pub fn input_separators(call: &ast::MacroCall) -> Option<Vec<TextRange>> {
+    let (input, _) = input(call, Origin::File(From::Input))?;
+    Some(separators(&input)?.into_iter().map(|s| s.range).collect())
+}
+
+/// The spans of the commas between the expressions input `tt` lists: its tokens in parentheses parsed as one
+/// expression without an error, a tuple's own commas, none of one expression in parentheses. None for an input that is
+/// no list of expressions.
+fn separators(tt: &ra_ap_tt::TopSubtree) -> Option<Vec<Span>> {
+    use ra_ap_syntax::SyntaxKind as SK;
+    let mut list = tt.clone();
+    list.set_top_subtree_delimiter_kind(ra_ap_tt::DelimiterKind::Parenthesis);
+    let text = list.to_string();
+    if crate::nesting::levels(&text) > EXPANSION_LEVELS {
+        return None;
+    }
+    let (parse, spans) = crate::nesting::run(&text, || ra_ap_syntax_bridge::token_tree_to_syntax_node(&list, TopEntryPoint::Expr, &mut |_| EDITION))?;
+    // The expression is the tree's root.
+    let root = parse.syntax_node();
+    if !matches!(root.kind(), SK::TUPLE_EXPR | SK::PAREN_EXPR) || !parse.errors().is_empty() || root.descendants_with_tokens().any(|e| e.kind() == SK::ERROR) {
+        return None;
+    }
+    Some(root.children_with_tokens().filter(|t| t.kind() == SK::COMMA).map(|c| spans.span_at(c.text_range().start())).collect())
 }
 
 /// Each token of `tt` below its top subtree, in order: its index in the flat list, whether it is at the top level (in
@@ -395,5 +427,26 @@ mod tests {
         let d = stmts.root().descendants().filter_map(ast::MethodCallExpr::cast).find(|c| c.name_ref().is_some_and(|n| n.text() == "d")).unwrap();
         let w = stmts.written(d.name_ref().unwrap().syntax().text_range().start());
         assert_eq!((w.from, &src[w.range]), (From::Input, "d"), "the argument after the closure's");
+    }
+
+    /// A comma the expression parser takes into an argument separates nothing, as rustc's `$($e:expr),*` reads the
+    /// input (#2129): a turbofish's and a qualified type's commas, a closure's parameters; a comparison's `<` and `>`
+    /// open nothing; an input that is no list of expressions (`x; n`, a pattern with a guard) has its top-level commas
+    /// replaced.
+    #[test]
+    fn a_comma_inside_an_argument_separates_nothing() {
+        let src = "fn f() {\n    vec![Ok::<_, E>(1u8), Ok::<u8, E>(2)];\n    m!(<HashMap<K, V>>::new(), x);\n    m!(|a, b| a + b, c);\n    m!(a < b, c > d);\n    m!(Ok::<_, E>(1));\n    vec![x; n];\n    matches!(a.b, P(c) if c == D);\n}\n";
+        let root = crate::parse(src.as_bytes());
+        let read: Vec<String> = root
+            .descendants()
+            .filter_map(ast::MacroCall::cast)
+            .map(|call| {
+                let stmts = verbatim_statements(&call, Origin::File(From::Input)).unwrap_or_else(|| panic!("{call}"));
+                let kinds: Vec<String> = stmts.root().children().map(|c| format!("{:?}", c.kind())).collect();
+                kinds.join(" ")
+            })
+            .collect();
+        // Each list's last expression is the statements' tail.
+        assert_eq!(read, ["EXPR_STMT CALL_EXPR", "EXPR_STMT PATH_EXPR", "EXPR_STMT PATH_EXPR", "EXPR_STMT BIN_EXPR", "CALL_EXPR", "EXPR_STMT PATH_EXPR", "EXPR_STMT EXPR_STMT IF_EXPR"]);
     }
 }
