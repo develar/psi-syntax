@@ -411,6 +411,20 @@ fn paint_string(
     out.push(start + bytes.len(), base);
 }
 
+thread_local! {
+    /// The bytes this thread's escape scans inspected (`next_escape`, `escape_length`), which the tests bound by the
+    /// text's length (`highlight_test::escape_scan`): a count, the same on any host however loaded, where a time is not.
+    pub(super) static SCANNED: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// Counts `n` bytes an escape scan inspected (`SCANNED`) in the tests; outside them the count compiles to nothing.
+#[inline]
+fn scanned(n: usize) {
+    if cfg!(test) {
+        SCANNED.set(SCANNED.get() + n as u64);
+    }
+}
+
 /// The next escape of `text` from byte `from` on that Python knows, `(start, end)`; an escape Python does not know is
 /// the string's: its backslash and the character it would escape are skipped
 fn next_escape(text: &str, from: usize, escapes: Escapes) -> Option<(usize, usize)> {
@@ -420,6 +434,7 @@ fn next_escape(text: &str, from: usize, escapes: Escapes) -> Option<(usize, usiz
     let bytes = text.as_bytes();
     let mut index = from;
     while index < bytes.len() {
+        scanned(1);
         if bytes[index] != b'\\' {
             index += 1;
             continue;
@@ -451,7 +466,9 @@ pub(super) fn escape_length(rest: &[u8], bytes: bool) -> Option<usize> {
         b'N' if !bytes && rest.get(2) == Some(&b'{') => {
             // A name is short, so the scan stops within `MAX_NAME`: a string of unclosed `\N{` takes linear time.
             let window = &rest[..rest.len().min(3 + MAX_NAME + 1)];
-            let close = window.iter().position(|it| matches!(it, b'}' | b'\n'))?;
+            let close = window.iter().position(|it| matches!(it, b'}' | b'\n'));
+            scanned(close.map_or(window.len(), |it| it + 1));
+            let close = close?;
             (rest[close] == b'}' && close > 3).then_some(close + 1)
         }
         _ => None,

@@ -444,50 +444,37 @@ fn the_docformat_is_read_from_its_first_word_and_an_unpacked_target() {
     assert_eq!(style_at("\"\"\":param\u{b2} :param\u{e9}\"\"\"\n", ":param", 1), DOC, "a letter is one");
 }
 
-/// The tests that time the highlighting: a loaded host's clock fails them, so they are the heavy set's
-/// (`test(/::linearity::/)` of `.config/nextest.toml`), which CI runs where a push changes `psi-syntax/crates/`.
-mod linearity {
+/// The highlighting's escape scan is linear in the string: its count of inspected bytes (`SCANNED`), not its time,
+/// so a loaded host passes or fails it alike, and the default set runs it.
+mod escape_scan {
     use super::*;
+    use crate::python::highlight::SCANNED;
+    use psi_check::WorkBound;
 
-    /// A string of unclosed `\N{` takes linear time: each scans a bounded window
+    /// The escape scan inspects each byte of a string a bounded number of times: up to `MAX_NAME` past an unclosed
+    /// `\N{` (about 44 bytes a byte of `\N{\N{…`), once for the rest. A scan that rescanned the rest of the string
+    /// per escape or per piece would inspect bytes as the square of the string's length and fail at any constant.
+    const SCAN: WorkBound = WorkBound { per_byte: 64, floor: 0 };
+
+    /// The bytes the escape scan inspects while highlighting `text`, checked against `SCAN`.
+    fn check_scan(what: &str, text: &str) {
+        let before = SCANNED.get();
+        assert!(highlight(Grammar::Python, text).is_some());
+        let scanned = SCANNED.get() - before;
+        println!("{what}: {scanned} bytes scanned for {} bytes, {:.2} a byte", text.len(), psi_check::per_byte(scanned, text.len()));
+        SCAN.check(what, scanned, text.len()).unwrap();
+    }
+
+    /// A string of unclosed `\N{` is scanned in linear time: each scans a bounded window
     /// (`an_unclosed_name_escape_scans_a_bounded_window`)
     #[test]
     fn a_string_of_unclosed_name_escapes_takes_linear_time() {
-        let unclosed = |count: usize| format!("x = \"{}\"\n", "\\N{".repeat(count));
-        let cost = |count: usize| {
-            let text = unclosed(count);
-            (0..3)
-                .map(|_| {
-                    let started = std::time::Instant::now();
-                    assert!(highlight(Grammar::Python, &text).is_some());
-                    started.elapsed()
-                })
-                .min()
-                .unwrap()
-        };
-        assert_linear(cost, "escapes");
+        check_scan("unclosed escapes", &format!("x = \"{}\"\n", "\\N{".repeat(10_000)));
     }
 
-    /// Many tags in a string with no escape take linear time: the escapes of a token are scanned once
+    /// Many tags in a string with no escape are scanned in linear time: the escapes of a token are scanned once
     #[test]
     fn many_tags_in_a_string_take_linear_time() {
-        let cost = |count: usize| {
-            let text = format!("\"\"\"{}\"\"\"\n", ":param x ".repeat(count));
-            let started = std::time::Instant::now();
-            highlight(Grammar::Python, &text).unwrap();
-            started.elapsed()
-        };
-        assert_linear(cost, "tags");
-    }
-
-    /// Asserts that `cost` of 100 000 pieces is within three times its cost of 50 000 (times `PSI_SYNTAX_TIME_SCALE`
-    /// on a slow host)
-    fn assert_linear(cost: impl Fn(usize) -> std::time::Duration, pieces: &str) {
-        let slack: u32 = std::env::var("PSI_SYNTAX_TIME_SCALE").ok().and_then(|it| it.parse().ok()).unwrap_or(1);
-        let (single, double) = (cost(50_000), cost(100_000));
-        assert!(
-            double < single * (3 * slack) + std::time::Duration::from_millis(20 * u64::from(slack)),
-            "{single:?} for 50 000 {pieces}, {double:?} for 100 000"
-        );
+        check_scan("tags", &format!("\"\"\"{}\"\"\"\n", ":param x ".repeat(10_000)));
     }
 }
