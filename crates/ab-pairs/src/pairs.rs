@@ -45,6 +45,12 @@ pub trait Trial {
     fn after_burst(&mut self) -> Result<f64> {
         Ok(reserve::load())
     }
+    /// Before a round, the runs it makes, in the order `run` is asked for them (arm index, unit): every undecided
+    /// unit's pair. A trial whose runs no neighbour moves (instructions counted by valgrind) may make them at once
+    /// here and answer `run` from them; which run comes first in a pair then changes nothing.
+    fn round(&mut self, _runs: &[(usize, &Self::Unit)]) -> Result<()> {
+        Ok(())
+    }
     /// One timed run of `unit` by arm `index` of the run's arms.
     fn run(&mut self, index: usize, arm: &Arm, unit: &Self::Unit) -> Result<Sample>;
 }
@@ -289,6 +295,16 @@ pub fn run<T: Trial>(
         if pending.is_empty() {
             break;
         }
+        let order = |u: &Unit<T::Unit>| -> Vec<usize> {
+            let mut order = u.arms.clone();
+            if round % 2 == 1 {
+                order.reverse();
+            }
+            order
+        };
+        let runs: Vec<(usize, &T::Unit)> =
+            pending.iter().flat_map(|&ui| order(&units[ui]).into_iter().map(move |a| (a, units[ui].of))).collect();
+        t.round(&runs)?;
         for ui in pending {
             let u = &units[ui];
             if plan.host.waits_per_pair() {
@@ -297,11 +313,7 @@ pub fn run<T: Trial>(
             } else if std::mem::take(&mut burst) && plan.host == HostPolicy::PerStep {
                 t.after_burst()?;
             }
-            let mut order = u.arms.clone();
-            if round % 2 == 1 {
-                order.reverse();
-            }
-            for &a in &order {
+            for a in order(u) {
                 let s = t.run(a, &arms[a], u.of)?;
                 let p = &mut progress[ui];
                 if let Some((metric, _)) = plan.budget {
